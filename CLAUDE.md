@@ -307,10 +307,12 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
 
 ## Tests
 
-- Tests unitaires de tous les paquets, sans la simulation :
+- Tests unitaires de tous les paquets, sans la simulation (`scripts/gate.sh` fait de même sur
+  la liste de paquets de la CI). `minipock_fleet_adapter` n'a pas de test : pytest y sort en
+  code 5, il est donc écarté :
 
 ```bash
-colcon test --merge-install --pytest-args -m "not integration" && colcon test-result --verbose
+colcon test --merge-install --packages-skip minipock_fleet_adapter --pytest-args -m "not integration" && colcon test-result --verbose
 ```
 
 - Test d'intégration `minipock_bringup/test/test_sim_nav2.py` (marqueur pytest
