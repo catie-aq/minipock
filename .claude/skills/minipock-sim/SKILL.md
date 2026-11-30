@@ -22,7 +22,7 @@ The simulated LiDAR (`gpu_lidar`) is the cost driver.
 | Mode | Command prefix | Speed measured |
 |------|----------------|----------------|
 | NVIDIA GPU, headless | `scripts/docker-run.sh --gpu` | scan 10 Hz, real-time factor about 1.2 (office, 2 robots) |
-| NVIDIA GPU, with GUI | `scripts/docker-run.sh --gpu --gui` (RViz and Gazebo on the host display; `xhost +local:` once if the window does not open) | same |
+| NVIDIA GPU, with GUI | `scripts/docker-run.sh --gpu --gui` (RViz and Gazebo on the host display; `xhost +local:` once if the window does not open; the script sets PRIME render offload so hybrid laptops render on the NVIDIA GPU, without it Gazebo hangs at startup and never spawns the robots) | same |
 | Software, headless | `DOCKER_EXTRA="-e LIBGL_ALWAYS_SOFTWARE=1" scripts/docker-run.sh` | far below real time (office, 2 robots: scan about 1 Hz, simulation clock almost still) |
 
 Without GPU use `headless:=true rviz:=false`, give Nav2 several minutes to come up, and prefer a smaller world (`empty_room_world`) for quick checks. Several simulations at once slow each other down.

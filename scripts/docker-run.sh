@@ -5,6 +5,7 @@
 #
 #   --gpu    NVIDIA GPU (hardware rendering in Gazebo); needs the NVIDIA container toolkit.
 #   --gui    X11 forwarding (RViz, Gazebo GUI); run `xhost +local:` once on the host if needed.
+#            With --gpu, GL goes to the NVIDIA GPU through PRIME render offload (hybrid laptops).
 #   --print  print the docker command instead of running it.
 #
 # The ROS environment and, once built, the workspace (install/setup.bash) are sourced first.
@@ -60,7 +61,8 @@ if [ -z "${ROS_DOMAIN_ID:-}" ]; then
 fi
 GZ_PARTITION=${GZ_PARTITION:-$(basename "$src")}
 
-# DOCKER_EXTRA holds several docker options: split it on spaces.
+# DOCKER_EXTRA holds several docker options, passed after the script's own so that they can
+# override them (the last -e of a variable wins): split it on spaces.
 read -r -a extra <<<"${DOCKER_EXTRA:-}"
 opts=(--rm --net=host --ipc=host
   -u "$(id -u):$(id -g)" -e HOME=/tmp/home
@@ -79,14 +81,21 @@ fi
 if [ "$gui" = 1 ]; then
   opts+=(-e "DISPLAY=${DISPLAY:-:0}" -v /tmp/.X11-unix:/tmp/.X11-unix)
 fi
+if [ "$gpu" = 1 ] && [ "$gui" = 1 ]; then
+  # Hybrid laptops drive the display with the integrated GPU: without PRIME render offload,
+  # the Gazebo and RViz GL contexts land there and Gazebo hangs at startup. Harmless when the
+  # NVIDIA GPU drives the display.
+  opts+=(-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia
+    -e __VK_LAYER_NV_optimus=NVIDIA_only)
+fi
 opts+=(-v "$ws:/workspaces" -v "$src:/workspaces/src/minipock" -w /workspaces)
 
 cmd="mkdir -p /tmp/home && source /opt/ros/jazzy/setup.bash \
   && { [ ! -f install/setup.bash ] || source install/setup.bash; } && $*"
 if [ "$print_only" = 1 ]; then
-  printf '%q ' docker run "${extra[@]}" "${opts[@]}" "$IMAGE" bash -c "$cmd"
+  printf '%q ' docker run "${opts[@]}" "${extra[@]}" "$IMAGE" bash -c "$cmd"
   echo
   exit 0
 fi
 mkdir -p "$ws"
-exec docker run "${extra[@]}" "${opts[@]}" "$IMAGE" bash -c "$cmd"
+exec docker run "${opts[@]}" "${extra[@]}" "$IMAGE" bash -c "$cmd"

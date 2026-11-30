@@ -29,7 +29,11 @@ cibles `base`, `simulation`, `real`), publiées sur
   l'image `simulation` avec le dépôt monté sur `/workspaces/src/minipock` et un
   espace de travail colcon (`build/`, `install/`, `log/`) sur `/workspaces` :
   `$MINIPOCK_WS`, par défaut `../ws` à côté du dépôt (un `MINIPOCK_WS` par
-  worktree). `--gpu` active le GPU NVIDIA, `--gui` l'affichage X11 (RViz).
+  worktree). `--gpu` active le GPU NVIDIA, `--gui` l'affichage X11 (RViz,
+  GUI de Gazebo). Avec les deux, le script pose les variables PRIME offload
+  (`__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`) : sur un portable
+  hybride, l'écran est piloté par le GPU intégré et, sans elles, Gazebo GUI
+  reste bloqué au démarrage (serveur muet, robots jamais créés).
   Image : `IMAGE`, par défaut `ghcr.io/catie-aq/minipock:<version>-simulation`
   (version de `minipock/package.xml`), `minipock:dev-simulation` après un build
   local. Chaque dépôt ou worktree reçoit son `ROS_DOMAIN_ID` et son
