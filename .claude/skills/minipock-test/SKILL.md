@@ -26,7 +26,7 @@ scripts/docker-run.sh "colcon build --symlink-install --merge-install --packages
 scripts/docker-run.sh "colcon test --merge-install --packages-select minipock_bringup --pytest-args -m 'not integration' --event-handlers console_direct+ && colcon test-result --verbose"
 ```
 
-Drop `--packages-select` to test every package. `-m 'not integration'` keeps the Gazebo test out of the unit run.
+Replace `--packages-select minipock_bringup` with `--packages-skip minipock_fleet_adapter` to test every package (that package has no test and pytest exits with code 5), or run `scripts/gate.sh`, which tests the CI package list. `-m 'not integration'` keeps the Gazebo test out of the unit run.
 
 ## Integration test (starts Gazebo and Nav2)
 

@@ -12,10 +12,10 @@ Reference: version 2.2.1 (`chore(release): bump version to 2.2.1`, then `docs: f
 ```bash
 git switch -c chore/release-X.Y.Z origin/main
 cur=$(sed -n 's|.*<version>\(.*\)</version>.*|\1|p' minipock/package.xml | head -1)
-grep -rn "$cur" --include=package.xml --include=setup.py . | grep -v "minipock_msgs\|minipock_fleet_adapter\|minipock_firmware"
+grep -rn "$cur" --include=package.xml --include=setup.py . | grep -v "minipock_msgs\|minipock_fleet_adapter"
 ```
 
-All packages carry the same version, enforced by `minipock_bringup/test/test_package_metadata.py`. Edit `<version>` in every `package.xml` and `version=` in every `setup.py` (`minipock_fleet_adapter`, `minipock_msgs` and `minipock_firmware` are excluded by the test and keep their own version). Check:
+All packages carry the same version, enforced by `minipock_bringup/test/test_package_metadata.py`. Edit `<version>` in every `package.xml` and `version=` in every `setup.py` (`minipock_fleet_adapter` and `minipock_msgs` are excluded by the test and keep their own version). Check:
 
 ```bash
 grep -rhn "<version>\|version=" --include=package.xml --include=setup.py . | sort | uniq -c
