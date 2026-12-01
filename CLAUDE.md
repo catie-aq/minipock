@@ -140,6 +140,15 @@ ros2 launch minipock_cartographer cartographer.launch.py namespace:=minipock_0 u
   doit y figurer. Pas d'URI `https://fuel...` dans `office` ni `empty_room_world`
   (`test_worlds.py`). `minipock_world` est l'ancien monde : il charge ses
   modèles depuis Fuel (réseau requis) et n'est plus le défaut.
+- `office` diffère de `husarion_office` par quelques meubles déplacés (aucun
+  ajouté ni retiré) pour qu'un robot de 0,34 m passe avec de la marge : cuisine
+  de la salle nord-est 0,55 m plus au nord, îlot de bureaux de la salle sud-est
+  devenu un bureau contre le mur sud, chaises rentrées. Passage le plus étroit
+  de la carte : une porte de 0,65 m.
+- Les collisions des meubles ne suivent pas leur visuel : une chaise de bureau
+  (`DeskChair`) a pour collision un cylindre de 0,33 m de rayon, dans la carte,
+  alors que le LiDAR (à 0,1475 m du sol) ne voit que ses pieds à moins de
+  0,18 m du centre ; les roulettes vont jusqu'à 0,34 m au sol.
 - Positions de départ de `minipocks.yaml` : dans l'open space, cellules libres
   dans un rayon de 0,25 m (testé sur la carte).
 - `world_to_map.py` : la cellule i de la carte couvre
@@ -209,9 +218,12 @@ uv run minipock_gz/scripts/world_to_map.py --world minipock_gz/worlds/office.sdf
 - Paramètres Nav2 en couches, fusionnés au lancement par
   `minipock_bringup.nav2_params.render_params_file` :
   `minipock_navigation2/param/common.yaml`, puis la surcouche de la cinématique
-  (`differential.yaml` ou `holonomic.yaml`), puis le champ optionnel
-  `nav2_params` du robot dans le fichier de flotte (chemin, ou nom d'un fichier
-  de `minipock_navigation2/param`). `load_config` résout un chemin relatif
+  (`differential.yaml` ou `holonomic.yaml`), puis, sur le robot réel seulement,
+  le profil prudent `real_<mode>.yaml` (argument `profile` de
+  `render_params_file`, couche fixe de `real.launch.py`, jamais appliquée par
+  `sim.launch.py`), puis le champ optionnel `nav2_params` du robot dans le
+  fichier de flotte (chemin, ou nom d'un fichier de
+  `minipock_navigation2/param`). `load_config` résout un chemin relatif
   depuis le dossier du fichier de flotte, non depuis le dossier de lancement ;
   un nom sans `/` désigne le fichier voisin du fichier de flotte s'il existe,
   sinon un fichier de `param`. Les dictionnaires sont fusionnés, une liste
@@ -237,24 +249,58 @@ uv run minipock_gz/scripts/world_to_map.py --world minipock_gz/worlds/office.sdf
   fermée le robot recevait jusqu'à 50 rad/s.
 - AMCL (`test_amcl_localization_settings`) : `alpha4` (bruit de translation
   par radian de rotation, appliqué en long et en travers par le modèle omni) à
-  0,02 au lieu de 0,2, et les 132 points du scan (`max_beams`). Avec 0,2, quelques
-  tours sur place laissaient l'estimation à 0,15 à 0,25 m de la position réelle
-  en simulation (odométrie exacte) ; après réglage, 0,09 m au plus. Tolérance de
-  but `xy_goal_tolerance` 0,15 m, au-dessus de cette erreur. Valeurs à vérifier
-  sur le robot réel (glissement des roues en rotation).
+  0,02 au lieu de 0,2, et les 132 points du scan (`max_beams`). En simulation
+  seulement (odométrie exacte, LiDAR à 0,01 m de bruit) : modèle
+  `likelihood_field_prob`, `sigma_hit` 0,1, mise à jour tous les 0,1 m ou
+  0,1 rad, autres bruits d'odométrie à 0,05. Le modèle `likelihood_field`
+  additionne les pz³ des faisceaux au lieu de les multiplier : un décalage qui
+  enfonce les points du scan dans les meubles pleins de la carte ne coûte presque
+  rien, et l'estimation dérivait jusqu'à 1,0 m dans le bureau (couloir ouest).
+  Erreur mesurée par le banc après réglage : 0,07 m au plus, dont un décalage
+  constant d'environ (-0,03 ; -0,04) m (nav2_amcl arrondit un point au coin de
+  cellule le plus proche). Tolérance de but `xy_goal_tolerance` 0,15 m, au-dessus
+  de cette erreur. Le profil réel garde les valeurs prudentes (voir « Robot
+  réel »).
 - Holonome (`holonomic.yaml`, `test_holonomic_critics_without_heading_preference`) :
   MPPI sans `PreferForwardCritic` ni `PathAngleCritic`, avec `TwirlingCritic` ;
   il se déplace de côté ou en arrière sans tourner (dérive de cap 0,08 rad sur
-  1 m latéral, 0,65 rad avant).
+  1 m latéral, 0,65 rad avant). Plus rapide que le différentiel : 0,75 m/s en x
+  et en y, 2,0 rad/s, `vx_std` et `vy_std` 0,3 (avec 0,2, MPPI ne commandait
+  jamais plus de 0,53 m/s, quel que soit `vx_max`), costmap local de 7 m. Le
+  différentiel reste à 0,5 m/s : plus lent et plus de recoveries à 0,75 m/s.
+  Distance d'arrêt à la vitesse max (0,35 s de réaction, freinage à `ax_min`)
+  sous la portée où les 132 rayons du LD19 sont à moins de 5 cm (1,05 m) et
+  sous la demi-largeur du costmap local (`test_stopping_distance_within_lidar_reach`).
+- Costmap local et horizon de MPPI (`test_mppi_horizon_within_local_costmap`,
+  profils de simulation et réel) : `CostCritic` compte comme une collision un
+  point de trajectoire hors du costmap local, qui ne suit pas l'inconnu. La
+  demi-largeur couvre l'horizon (`time_steps` × `model_dt` = 2,8 s) à la
+  vitesse max en x et en y à la fois, plus la distance parcourue entre deux
+  mises à jour (5 Hz) et une cellule : 4 m pour le différentiel (1,4 m à
+  0,5 m/s), 7 m pour l'holonome (2,97 m à 0,75 m/s en x et en y ; avec 4 m, les
+  trajectoires à pleine vitesse sortaient du costmap et étaient écartées).
 - Banc de réglage `nav_benchmark` (`minipock_bringup`) : lance une suite de
   buts par robot et écrit un tableau Markdown (succès, durée simulée, chemin
   parcouru rapporté à la distance couverte, dégagement minimal tiré du scan,
   changements de signe de `wz` à moins de 0,5 m du but, dérive de cap des
   buts `keep_yaw`, erreur finale). Il sort en erreur si `/clock` n'arrive pas
-  en 30 s, si un serveur d'action manque ou si une ligne manque. Buts et flotte
+  en 30 s, si la pose vraie d'un robot n'arrive pas en 30 s (vérité terrain
+  demandée, voir plus bas ; erreurs de `gz topic` affichées), si un serveur
+  d'action manque ou si une ligne manque. Buts et flotte
   dans `minipock_bringup/test/data/benchmark_goals.yaml` et `benchmark_fleet.yaml`
-  (monde `empty_room_world`) ; mesures et raisons des réglages dans
-  `docs/superpowers/specs/2026-11-25-nav2-tuning.md`.
+  (monde `empty_room_world`), et `benchmark_office_goals.yaml` et
+  `benchmark_office_fleet.yaml` (monde `office` : portes de 0,65 à 0,95 m, salles
+  nord, nord-est, nord-ouest, est et sud-est, parcours de démo) ; mesures et
+  raisons des réglages dans `docs/superpowers/specs/2026-11-25-nav2-tuning.md`.
+- En simulation, `-p ground_truth_topic:=/world/<monde>/dynamic_pose/info
+  -p map_yaml:=<carte>.yaml` ajoute la vérité terrain (`ground_truth.py`, poses
+  lues par `gz topic -e --json-output`, `ros_gz_bridge` perdant les noms des
+  modèles) : recoveries, dégagement vrai (disque de 0,17 m à la pose Gazebo
+  contre les cellules occupées de la carte, voit les contacts sous le plan du
+  LiDAR), distance aux autres robots, erreur de localisation (pose TF comparée
+  à la pose vraie au même instant ; « - » si aucune pose vraie n'est tombée à
+  moins de 0,05 s d'une pose localisée). `-p trace_file:=<csv>` écrit tous
+  les 0,1 s la pose vraie, ses dégagements et la pose localisée.
 
 ```bash
 ros2 launch minipock_bringup sim.launch.py headless:=true rviz:=false \
@@ -297,13 +343,31 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   un changement ici qui le touche demande la modification correspondante dans
   le dépôt firmware, sinon le robot réel casse sans que la CI le voie.
 - Rien ne se teste sur le robot réel sans sonde de programmation à portée.
+- Profil prudent du robot réel (`param/real_differential.yaml`,
+  `real_holonomic.yaml`) : `real.launch.py` l'applique à chaque robot, entre la
+  surcouche de la cinématique et le `nav2_params` du fichier de flotte, qui
+  reste disponible pour un réglage par robot ; un fichier de flotte réelle sans
+  `nav2_params` a donc le profil prudent, et `sim.launch.py` ne l'applique
+  jamais (`test_real_*` de `test_nav2_params.py`, `test_real_launch_*` et
+  `test_sim_launch_never_applies_the_real_profile` de `test_slam_launch.py`). Le firmware garde la dernière consigne quand les
+  commandes cessent (perte du Wi-Fi, PC planté), d'où 0,3 m/s (marche arrière
+  0,25 m/s en holonome, 0,15 m/s en différentiel), 1,0 rad/s, 0,5 m/s² et un
+  collision monitor qui regarde 2 s devant ; aucune borne, marche arrière
+  comprise, ne dépasse celle de la simulation. L'AMCL y garde les valeurs
+  d'avant le réglage en simulation, qui reposent sur une odométrie exacte et un
+  LiDAR peu bruité : `likelihood_field`, `sigma_hit` 0,2, `alpha1`, `alpha2`,
+  `alpha3`, `alpha5` à 0,2, mise à jour tous les 0,25 m ou 0,2 rad. Valeurs à
+  régler sur le robot (glissement des roues, bruit du LD19, carte Cartographer
+  moins propre).
+- Obstacles sous le plan du LiDAR (0,1475 m) : invisibles au scan, donc au
+  costmap local et au collision monitor. Seuls ceux de la carte sont évités, par
+  le plan global ; une chaise déplacée, un pied de table ou un câble au sol ne le
+  sont pas. En simulation, le robot a touché le cylindre de collision d'une
+  chaise de bureau quand l'AMCL dérivait de 0,3 m.
 - Réglé ou constaté en simulation seulement, à reprendre sur le robot réel :
-  `alpha4` de l'AMCL et `xy_goal_tolerance` (voir « Navigation ») ; un
-  `PoseProgressChecker` à envisager pour les demi-tours du différentiel, qui
-  logue « Failed to make progress » sans échouer
-  (`docs/superpowers/specs/2026-11-25-nav2-tuning.md`) ; le pic de vitesse
-  angulaire de l'`OdometryPublisher` de gz-sim 8.11, à corriger à la source
-  (gz-sim), d'ici là velocity smoother en boucle ouverte.
+  `alpha4` de l'AMCL et `xy_goal_tolerance` (voir « Navigation ») ; le pic de
+  vitesse angulaire de l'`OdometryPublisher` de gz-sim 8.11, à corriger à la
+  source (gz-sim), d'ici là velocity smoother en boucle ouverte.
 
 ## Tests
 
