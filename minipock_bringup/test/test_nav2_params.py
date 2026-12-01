@@ -184,10 +184,10 @@ def test_mppi_acceleration_symmetric(mode: str) -> None:
     assert mppi["ay_min"] == -mppi["ay_max"]
 
 
-# Simulated LD19 points per scan, and AMCL position error measured in simulation after fast turns
-# in place with the tuned parameters (docs/superpowers/specs/2026-11-25-nav2-tuning.md).
+# Simulated LD19 points per scan, and largest AMCL position error measured in simulation with the
+# tuned parameters (office benchmark, docs/superpowers/specs/2026-11-25-nav2-tuning.md).
 LIDAR_SAMPLES = 132
-AMCL_POSITION_ERROR = 0.09
+AMCL_POSITION_ERROR = 0.07
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -198,6 +198,11 @@ def test_amcl_localization_settings(mode: str) -> None:
     # Translation noise per radian of rotation: 0.2 spread the particles beyond what the laser
     # pulls back during turns in place.
     assert amcl["alpha4"] <= 0.05
+    # likelihood_field adds up pz^3 per beam: with sigma_hit 0.2 a particle 0.1 m off kept 70 % of
+    # the weight of an exact one and the estimate drifted up to 1.0 m in the office.
+    assert amcl["sigma_hit"] <= 0.1
+    assert amcl["update_min_d"] <= 0.1
+    assert amcl["update_min_a"] <= 0.1
     checker = _params(params, "controller_server")["general_goal_checker"]
     assert checker["xy_goal_tolerance"] > AMCL_POSITION_ERROR
 
@@ -350,3 +355,63 @@ def test_benchmark_robot_radius_matches_costmaps(mode: str) -> None:
     params = _render(mode)
     for costmap in ("local_costmap", "global_costmap"):
         assert _params(params, costmap, costmap)["robot_radius"] == ROBOT_RADIUS
+
+
+# Narrowest door of the office benchmark, free width on the map.
+NARROWEST_DOOR = 0.65
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_inflation_cost_low_in_doors(mode: str) -> None:
+    # With a cost of about 150 at the centre of a 0.65 to 0.70 m door (factor 3.0), MPPI stayed at
+    # a standstill before the door. Nav2 inflation: 252 * exp(-factor * (distance - radius)).
+    params = _render(mode)
+    for costmap in ("local_costmap", "global_costmap"):
+        node = _params(params, costmap, costmap)
+        inflation = node["inflation_layer"]
+        distance = NARROWEST_DOOR / 2.0
+        clearance = distance - node["robot_radius"]
+        cost = 252.0 * math.exp(-inflation["cost_scaling_factor"] * clearance)
+        assert cost < 100.0, costmap
+        assert inflation["inflation_radius"] > distance, costmap
+
+
+# Stopping distance at the top speed: reaction time (scan period 0.1 s, local costmap update
+# 0.2 s, control period 0.05 s) plus braking at the MPPI deceleration bound (|ax_min|).
+REACTION_TIME = 0.35
+# Smallest obstacle the 132-point LD19 must hit with at least one ray (a table or chair leg).
+SMALL_OBSTACLE = 0.05
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_stopping_distance_within_lidar_reach(mode: str) -> None:
+    params = _render(mode)
+    mppi = _params(params, "controller_server")["FollowPath"]
+    speed = max(mppi["vx_max"], mppi["vy_max"])
+    stopping = speed * REACTION_TIME + speed**2 / (2.0 * -mppi["ax_min"])
+    # Beyond this range two rays of the LD19 are farther apart than a small obstacle.
+    reach = SMALL_OBSTACLE / (2.0 * math.pi / LIDAR_SAMPLES)
+    assert stopping < reach
+    local = _params(params, "local_costmap", "local_costmap")
+    assert stopping < min(local["width"], local["height"]) / 2.0
+
+
+def _assert_horizon_within_local_costmap(params: dict) -> None:
+    """Check that MPPI trajectories at the top speed stay inside the local costmap.
+
+    CostCritic scores a point outside the local costmap as a collision (the local costmap does
+    not track unknown space): a horizon longer than the half-width discards the trajectories
+    that keep the top speed. Worst case: top speed in x and y at once, in any heading, and the
+    robot off the window centre by the distance driven between two updates plus one cell.
+    """
+    mppi = _params(params, "controller_server")["FollowPath"]
+    local = _params(params, "local_costmap", "local_costmap")
+    speed = math.hypot(max(mppi["vx_max"], -mppi["vx_min"]), mppi["vy_max"])
+    horizon = mppi["time_steps"] * mppi["model_dt"] * speed
+    margin = speed / local["update_frequency"] + local["resolution"]
+    assert horizon + margin <= min(local["width"], local["height"]) / 2.0
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_mppi_horizon_within_local_costmap(mode: str) -> None:
+    _assert_horizon_within_local_costmap(_render(mode))
