@@ -12,7 +12,7 @@ from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 
 from minipock_bringup.localization import localization_actions
-from minipock_bringup.nav2_params import merge_params, render_params_file
+from minipock_bringup.nav2_params import REAL_PROFILE, merge_params, render_params_file
 from minipock_bringup.nav_benchmark import ROBOT_RADIUS
 
 MODES = ("differential", "holonomic")
@@ -25,10 +25,10 @@ MAX_ANGULAR_VELOCITY = 3 * math.pi
 MAX_ANGULAR_ACCEL = math.pi
 
 
-def _render(mode: str, override: str = "", **pose: float) -> dict:
+def _render(mode: str, override: str = "", profile: str = "", **pose: float) -> dict:
     """Render the parameters of `minipock_0` and read them back as a dictionary."""
     position = {"x": 1.5, "y": -2.0, "yaw": 0.5} | pose
-    path = render_params_file(mode, "minipock_0", override=override, **position)
+    path = render_params_file(mode, "minipock_0", profile=profile, override=override, **position)
     return yaml.safe_load(Path(path).read_text())
 
 
@@ -208,6 +208,22 @@ def test_amcl_localization_settings(mode: str) -> None:
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_real_profile_keeps_cautious_amcl(mode: str) -> None:
+    # Simulated odometry is exact and the simulated LiDAR has 0.01 m of noise; the real wheels
+    # slip, the LD19 is noisier and the map less clean: the real profile keeps the values from
+    # before the simulation tuning until they are measured on the robot.
+    sim = _params(_render(mode), "amcl")
+    real = _params(_render(mode, profile=REAL_PROFILE), "amcl")
+    for key in ("alpha1", "alpha2", "alpha3", "alpha5", "sigma_hit", "update_min_a"):
+        assert sim[key] <= 0.1, key
+        assert real[key] == pytest.approx(0.2), key
+    assert sim["update_min_d"] <= 0.1
+    assert real["update_min_d"] == pytest.approx(0.25)
+    assert sim["laser_model_type"] == "likelihood_field_prob"
+    assert real["laser_model_type"] == "likelihood_field"
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_velocity_smoother_open_loop(mode: str) -> None:
     # In closed loop the smoother output is the measured velocity plus a bounded change, never
     # clamped to max_velocity: a glitch of the odometry twist (gz-sim OdometryPublisher reports
@@ -376,6 +392,66 @@ def test_inflation_cost_low_in_doors(mode: str) -> None:
         assert inflation["inflation_radius"] > distance, costmap
 
 
+# Cautious profile of the real robot: the firmware keeps the last command when the commands stop.
+REAL_MAX_LINEAR_VELOCITY = 0.3
+REAL_MAX_ANGULAR_VELOCITY = 1.0
+
+
+def test_unknown_profile_rejected() -> None:
+    with pytest.raises(ValueError, match="lab"):
+        _render("differential", profile="lab")
+
+
+def test_override_goes_over_the_real_profile(tmp_path: Path) -> None:
+    # The nav2_params override of a real fleet file still tunes one robot, over the profile.
+    override = tmp_path / "slower.yaml"
+    override.write_text(
+        yaml.safe_dump({"controller_server": {"ros__parameters": {"FollowPath": {"vx_max": 0.2}}}})
+    )
+    params = _render("holonomic", override=str(override), profile=REAL_PROFILE)
+    assert _params(params, "controller_server")["FollowPath"]["vx_max"] == pytest.approx(0.2)
+    assert _params(params, "amcl")["laser_model_type"] == "likelihood_field"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_real_profile_slower_than_simulation(mode: str) -> None:
+    real = _render(mode, profile=REAL_PROFILE)
+    sim = _render(mode)
+    real_mppi = _params(real, "controller_server")["FollowPath"]
+    sim_mppi = _params(sim, "controller_server")["FollowPath"]
+    # Upper and lower bounds alike: reversing and braking bounds are compared in absolute value.
+    for key in ("vx_max", "vx_min", "vy_max", "wz_max", "ax_max", "ax_min", "ay_max", "ay_min"):
+        assert abs(real_mppi[key]) <= abs(sim_mppi[key]), key
+    assert real_mppi["vx_max"] <= REAL_MAX_LINEAR_VELOCITY
+    assert real_mppi["vy_max"] <= REAL_MAX_LINEAR_VELOCITY
+    assert -real_mppi["vx_min"] <= REAL_MAX_LINEAR_VELOCITY
+    assert real_mppi["wz_max"] <= REAL_MAX_ANGULAR_VELOCITY
+    smoother = _params(real, "velocity_smoother")
+    sim_smoother = _params(sim, "velocity_smoother")
+    for key in ("max_velocity", "min_velocity", "max_accel"):
+        for axis, (value, sim_value) in enumerate(
+            zip(smoother[key], sim_smoother[key], strict=True)
+        ):
+            assert abs(value) <= abs(sim_value), (key, axis)
+    assert max(smoother["max_velocity"][:2]) <= REAL_MAX_LINEAR_VELOCITY
+    assert max(-v for v in smoother["min_velocity"][:2]) <= REAL_MAX_LINEAR_VELOCITY
+    assert smoother["max_velocity"][2] <= REAL_MAX_ANGULAR_VELOCITY
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_real_profile_consistent(mode: str) -> None:
+    # The checks of the simulation profile hold for the real one too.
+    params = _render(mode, profile=REAL_PROFILE)
+    mppi = _params(params, "controller_server")["FollowPath"]
+    smoother = _params(params, "velocity_smoother")
+    assert [mppi["vx_max"], mppi["vy_max"], mppi["wz_max"]] == smoother["max_velocity"]
+    assert mppi["vx_min"] == smoother["min_velocity"][0]
+    assert mppi["wz_max"] == _params(params, "behavior_server")["max_rotational_vel"]
+    assert mppi["ax_min"] == -mppi["ax_max"]
+    assert mppi["ay_min"] == -mppi["ay_max"]
+    assert smoother["max_accel"][0] == mppi["ax_max"]
+
+
 # Stopping distance at the top speed: reaction time (scan period 0.1 s, local costmap update
 # 0.2 s, control period 0.05 s) plus braking at the MPPI deceleration bound (|ax_min|).
 REACTION_TIME = 0.35
@@ -413,5 +489,6 @@ def _assert_horizon_within_local_costmap(params: dict) -> None:
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_mppi_horizon_within_local_costmap(mode: str) -> None:
-    _assert_horizon_within_local_costmap(_render(mode))
+@pytest.mark.parametrize("profile", ["", REAL_PROFILE])
+def test_mppi_horizon_within_local_costmap(mode: str, profile: str) -> None:
+    _assert_horizon_within_local_costmap(_render(mode, profile=profile))

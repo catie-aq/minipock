@@ -4,6 +4,8 @@ world: "empty_room_world" # unused on the real robots, kept for the schema
 rviz: "fleet" # for visualization, must be stored in minipock_navigation/minipock_navigation2/rviz
 # Give each robot its own start pose [x, y, yaw] in the map (meters, radians) before a run:
 # AMCL starts from it. Both robots are at the origin below, a placeholder, not a valid fleet.
+# real.launch.py applies the cautious profile of the real robot to every robot
+# (minipock_navigation2/param/real_<mode>.yaml); nav2_params, if given, goes on top of it.
 fleet:
   "0":
     mode: holonomic
