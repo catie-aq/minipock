@@ -1,0 +1,13 @@
+# Fleet of the office navigation benchmark (nav_benchmark with benchmark_office_goals.yaml): the
+# default fleet of config/minipocks.yaml, one robot of each kinematics in the open space.
+namespace: minipock_
+map: "office"
+world: "office"
+rviz: "fleet"
+fleet:
+  "0":
+    mode: holonomic
+    position: [6.2, -5.5]
+  "1":
+    mode: differential
+    position: [8.05, -6.3]

@@ -177,7 +177,10 @@ def test_robot_clearances_include_other_robots(tmp_path: Path) -> None:
     assert alone["a"][1] == math.inf
 
 
-@pytest.mark.parametrize(("goals", "map_name"), [("benchmark_goals.yaml", "empty_room_map")])
+@pytest.mark.parametrize(
+    ("goals", "map_name"),
+    [("benchmark_office_goals.yaml", "office"), ("benchmark_goals.yaml", "empty_room_map")],
+)
 def test_benchmark_poses_are_clear(goals: str, map_name: str) -> None:
     # Every start and goal of the benchmark leaves room around the robot on the map.
     share = Path(get_package_share_directory("minipock_navigation2"))
