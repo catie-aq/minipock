@@ -1,0 +1,29 @@
+# Goals of nav_benchmark in the office world (map office), fleet benchmark_office_fleet.yaml.
+# Poses are [x, y, yaw] in `map`. Free width of the doors on the map (cells touched by a wall are
+# occupied, so the real opening is up to 0.1 m wider), for a robot 0.34 m wide:
+#   open space -> north corridor    x 7.9 to 8.85 at y -4.0 to -4.3   0.95 m
+#   corridor -> north room           y -1.575 to -0.925 at x 7.7       0.65 m
+#   open space -> west corridor      y -5.2 to -4.4 at x 5.0           0.80 m
+#   west corridor -> north-west room x 0.25 to 0.9 at y -1.3           0.65 m
+#   open space -> east room (glass)  y -5.45 to -4.75 at x 9.05        0.70 m
+#   open space -> south-east room    y -9.8 to -9.05 at x 8.85         0.75 m
+#   corridor -> north-east room      y -1.6 to -0.95 at x 9.4          0.65 m
+#   north-east room, behind the door y -1.65 to -0.6 at x 9.5 to 10.1  1.05 m
+#   south-east room, between desks   y -10.1 to -9.15 at x 9.9 to 11.1 0.95 m
+# Each robot runs its goals in order, from where the previous one ended; its last goal brings it
+# back to its start. openspace_demo is the live demo route.
+minipock_0:  # holonomic: north room, north-east room, then three passages to the north-west room
+  start: [6.2, -5.5, 0.0]
+  goals:
+    - {name: north_room, pose: [5.9, -1.8, 1.5708]}
+    - {name: openspace_demo, pose: [6.2, -5.5, -1.5708]}
+    - {name: north_east_room, pose: [11.0, -2.0, 0.0]}
+    - {name: north_west_room, pose: [0.5, -0.2, 1.5708]}
+    - {name: openspace_back, pose: [6.2, -5.5, 0.0]}
+minipock_1:  # differential: east room, then south-east room
+  start: [8.05, -6.3, 0.0]
+  goals:
+    - {name: east_room, pose: [12.2, -6.8, 0.0]}
+    - {name: openspace_demo, pose: [8.05, -6.3, 3.1416]}
+    - {name: south_east_room, pose: [12.0, -10.2, 0.0]}
+    - {name: openspace_back, pose: [8.05, -6.3, 0.0]}
