@@ -12,6 +12,7 @@ from launch_ros.actions import Node, SetParameter
 from minipock_bringup.config import load_config, resolve_config_path
 from minipock_bringup.launch_args import include, pick, robot_launch_arguments
 from minipock_bringup.localization import fleet_localization
+from minipock_bringup.nav2_params import REAL_PROFILE
 
 USE_SIM_TIME = False
 MICRO_ROS_PORT = "8888"
@@ -25,8 +26,10 @@ def _fleet(context: LaunchContext) -> list[Action]:
     """Return the robot actions of the fleet file given by `config`."""
     cfg = load_config(resolve_config_path(LaunchConfiguration("config").perform(context)))
     nav2_share = Path(get_package_share_directory("minipock_navigation2"))
+    # Every real robot gets the cautious profile; nav2_params of the fleet file goes on top.
     robots = [
-        robot_launch_arguments(robot, cfg, use_sim_time=USE_SIM_TIME) for robot in cfg.robots
+        robot_launch_arguments(robot, cfg, use_sim_time=USE_SIM_TIME, profile=REAL_PROFILE)
+        for robot in cfg.robots
     ]
     actions: list[Action] = list(
         fleet_localization(
@@ -63,7 +66,9 @@ def generate_launch_description() -> LaunchDescription:
     """Generate the launch description of the real fleet.
 
     The fleet file is read once; every node gets `use_sim_time: false`. One micro-ROS agent
-    (UDP, port 8888) serves all the robots.
+    (UDP, port 8888) serves all the robots. The Nav2 parameters of each robot are common.yaml,
+    the kinematics overlay, the cautious profile `real_<mode>.yaml`, then the `nav2_params`
+    override of the fleet file, if any.
 
     Returns:
         The launch description. Arguments: `config` (path, or name of a file installed in

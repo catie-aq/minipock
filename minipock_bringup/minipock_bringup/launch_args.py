@@ -15,7 +15,7 @@ MAX_SIM_ROBOTS = 18
 
 
 def robot_launch_arguments(
-    robot: Robot, cfg: FleetConfig, *, use_sim_time: bool
+    robot: Robot, cfg: FleetConfig, *, use_sim_time: bool, profile: str = ""
 ) -> dict[str, str]:
     """Return the launch arguments of one robot, its Nav2 parameter file rendered.
 
@@ -23,6 +23,8 @@ def robot_launch_arguments(
         robot: The robot, one of `cfg.robots`.
         cfg: The fleet configuration the robot comes from.
         use_sim_time: Whether the robot nodes use the simulation clock.
+        profile: Nav2 profile layer, merged under the `nav2_params` override of the robot
+            (see `render_params_file`). Empty for none.
 
     Returns:
         `namespace`, `mode`, `x`, `y`, `yaw`, `sim_index` (position of the robot in
@@ -42,7 +44,13 @@ def robot_launch_arguments(
         )
         raise ValueError(msg)
     params_file = render_params_file(
-        robot.mode, robot.name, robot.x, robot.y, robot.yaw, override=robot.nav2_params
+        robot.mode,
+        robot.name,
+        robot.x,
+        robot.y,
+        robot.yaw,
+        profile=profile,
+        override=robot.nav2_params,
     )
     return {
         "namespace": robot.name,

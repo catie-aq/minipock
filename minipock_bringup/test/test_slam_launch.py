@@ -1,4 +1,4 @@
-"""Construction of the entry launches with and without `slam:=true` (no process started)."""
+"""Construction of the entry launches (no process started): `slam:=true`, Nav2 profiles."""
 
 import importlib.util
 from pathlib import Path
@@ -114,3 +114,65 @@ def test_slam_actions_need_one_robot() -> None:
         slam_actions(["minipock_0", "minipock_1"], use_sim_time=True)
     with pytest.raises(ValueError, match="has 0"):
         slam_actions([], use_sim_time=True)
+
+
+def _nav2_params(actions: list[Action]) -> dict[str, dict]:
+    """Return the rendered Nav2 parameters of each robot, by namespace."""
+    params = {}
+    for action in actions:
+        if isinstance(action, IncludeLaunchDescription):
+            arguments = _include_arguments(action)
+            if "params_file" in arguments:
+                content = yaml.safe_load(Path(arguments["params_file"]).read_text())
+                params[arguments["namespace"]] = content
+    return params
+
+
+def _fleet_with_override(tmp_path: Path) -> str:
+    """Write two_robots.yaml with a nav2_params override for minipock_0 (vx_max 0.2)."""
+    (tmp_path / "slower.yaml").write_text(
+        yaml.safe_dump({"controller_server": {"ros__parameters": {"FollowPath": {"vx_max": 0.2}}}})
+    )
+    content = yaml.safe_load((DATA / "two_robots.yaml").read_text())
+    content["fleet"]["0"]["nav2_params"] = "slower.yaml"
+    path = tmp_path / "fleet.yaml"
+    path.write_text(yaml.safe_dump(content))
+    return str(path)
+
+
+def test_real_launch_applies_the_cautious_profile() -> None:
+    # two_robots.yaml has no nav2_params: the real launch applies the profile by itself.
+    params = _nav2_params(_fleet_actions("real", str(DATA / "two_robots.yaml"), slam="false"))
+    assert sorted(params) == ["minipock_0", "minipock_1"]
+    for robot in params.values():
+        mppi = robot["controller_server"]["ros__parameters"]["FollowPath"]
+        amcl = robot["amcl"]["ros__parameters"]
+        assert mppi["vx_max"] == pytest.approx(0.3)
+        assert mppi["wz_max"] == pytest.approx(1.0)
+        assert amcl["laser_model_type"] == "likelihood_field"
+        assert amcl["update_min_d"] == pytest.approx(0.25)
+
+
+def test_real_launch_override_goes_over_the_profile(tmp_path: Path) -> None:
+    params = _nav2_params(_fleet_actions("real", _fleet_with_override(tmp_path), slam="false"))
+    tuned = params["minipock_0"]
+    assert tuned["controller_server"]["ros__parameters"]["FollowPath"]["vx_max"] == pytest.approx(
+        0.2
+    )
+    assert tuned["amcl"]["ros__parameters"]["laser_model_type"] == "likelihood_field"
+
+
+@pytest.mark.parametrize("config", ["two_robots", "override"])
+def test_sim_launch_never_applies_the_real_profile(config: str, tmp_path: Path) -> None:
+    fleet = (
+        str(DATA / "two_robots.yaml") if config == "two_robots" else _fleet_with_override(tmp_path)
+    )
+    params = _nav2_params(_fleet_actions("sim", fleet, slam="false"))
+    assert sorted(params) == ["minipock_0", "minipock_1"]
+    assert params["minipock_1"]["controller_server"]["ros__parameters"]["FollowPath"][
+        "vx_max"
+    ] == pytest.approx(0.5)
+    for robot in params.values():
+        amcl = robot["amcl"]["ros__parameters"]
+        assert amcl["laser_model_type"] == "likelihood_field_prob"
+        assert amcl["update_min_d"] == pytest.approx(0.1)

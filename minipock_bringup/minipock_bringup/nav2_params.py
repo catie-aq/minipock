@@ -1,4 +1,4 @@
-"""Nav2 parameters of one robot: common file, kinematics overlay and optional override."""
+"""Nav2 parameters of one robot: common file, kinematics overlay, profile and override."""
 
 import tempfile
 from pathlib import Path
@@ -9,6 +9,8 @@ from ament_index_python.packages import get_package_share_directory
 from minipock_bringup.config import MODES
 
 NAMESPACE_MARKER = "<robot_namespace>"
+# Profile of the real robots: `real_<mode>.yaml`, applied by real.launch.py to every robot.
+REAL_PROFILE = "real"
 _POSE_MARKERS = ("<x>", "<y>", "<yaw>")
 
 
@@ -85,19 +87,21 @@ def _substitute(value: object, replacements: dict[str, object]) -> object:
     return value
 
 
-def render_params_file(  # noqa: PLR0913 - kinematics, namespace, x, y, yaw and override are independent inputs
+def render_params_file(  # noqa: PLR0913 - kinematics, namespace, pose, profile and override are independent inputs
     mode: str,
     namespace: str,
     x: float,
     y: float,
     yaw: float,
     *,
+    profile: str = "",
     override: str = "",
 ) -> str:
     """Write the Nav2 parameters of one robot to a temporary file.
 
     Loads `param/common.yaml` of `minipock_navigation2`, merges `param/<mode>.yaml`, then
-    `override` if given, and replaces the `<robot_namespace>`, `<x>`, `<y>` and `<yaw>` markers.
+    `param/<profile>_<mode>.yaml` if a profile is given, then `override` if given, and replaces
+    the `<robot_namespace>`, `<x>`, `<y>` and `<yaw>` markers.
 
     Args:
         mode: Kinematics, `differential` or `holonomic`.
@@ -105,6 +109,8 @@ def render_params_file(  # noqa: PLR0913 - kinematics, namespace, x, y, yaw and 
         x: Start x position in the map frame, in meters.
         y: Start y position in the map frame, in meters.
         yaw: Start heading in radians.
+        profile: Profile layer merged after the kinematics overlay, `real` for the cautious
+            profile of the real robots (`real_<mode>.yaml`). Empty for none (simulation).
         override: Path or file name in `minipock_navigation2/param` of extra parameters,
             merged last. Empty for none.
 
@@ -112,13 +118,19 @@ def render_params_file(  # noqa: PLR0913 - kinematics, namespace, x, y, yaw and 
         The path of the rendered parameter file.
 
     Raises:
-        ValueError: If `mode` is unknown or `override` cannot be found.
+        ValueError: If `mode` is unknown, or the profile or `override` file cannot be found.
     """
     if mode not in MODES:
         msg = f"Unknown kinematics '{mode}', expected one of {', '.join(MODES)}"
         raise ValueError(msg)
     share = _param_dir()
     params = merge_params(_load(share / "common.yaml"), _load(share / f"{mode}.yaml"))
+    if profile:
+        layer = share / f"{profile}_{mode}.yaml"
+        if not layer.is_file():
+            msg = f"Unknown Nav2 profile '{profile}': {layer} not found"
+            raise ValueError(msg)
+        params = merge_params(params, _load(layer))
     if override:
         params = merge_params(params, _load(_resolve_override(override)))
     replacements: dict[str, object] = {NAMESPACE_MARKER: namespace}

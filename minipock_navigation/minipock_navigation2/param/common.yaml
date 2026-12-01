@@ -30,6 +30,8 @@
 # of 0.25 m or 0.2 rad, and the other odometry noises at 0.05 (simulated odometry is exact), the
 # error stays under 0.07 m, most of it a constant offset of about (-0.03, -0.04) m: nav2_amcl
 # rounds a point to the nearest cell corner instead of the cell that contains it.
+# The real profile (real_*.yaml) keeps the cautious values: likelihood_field, sigma_hit 0.2,
+# odometry noises at 0.2.
 amcl:
   ros__parameters:
     alpha1: 0.05
