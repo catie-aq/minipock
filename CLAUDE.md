@@ -516,4 +516,8 @@ Les gestes répétitifs ont un skill de projet dans `.claude/skills/` :
   obligatoire. Les dépôts firmware (`minipock_zephyr-demo`,
   `minipock_mbed-rbdc`) suivent une autre règle : toute modification passe par
   une PR relue par un collègue avant merge.
-- Les versions suivent `minipock/package.xml` ; un push sur `main` crée le tag.
+- Les versions suivent `minipock/package.xml` ; un push sur `main` crée le tag
+  (`ros2-tag.yaml`). Ce tag, poussé avec `GITHUB_TOKEN`, ne déclenche aucun
+  workflow : le job `docker-images` de `ros2-tag.yaml` lance donc `docker.yaml`
+  en `workflow_dispatch` sur le tag, qui publie les images
+  `<version>-<cible>` attendues par `scripts/docker-run.sh`.
