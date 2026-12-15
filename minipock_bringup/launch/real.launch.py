@@ -16,6 +16,10 @@ from minipock_bringup.nav2_params import REAL_PROFILE
 
 USE_SIM_TIME = False
 MICRO_ROS_PORT = "8888"
+# The LD19 firmware sends 132-point sectors of about 94 degrees at 38 Hz. Matched one by one,
+# a sector fits the map at several headings: the Cartographer pose jumped by 20 degrees on a
+# robot at rest (minipock_0, 15/12). Cartographer gathers 4 sectors, a full turn.
+ACCUMULATED_SCANS = 4
 
 
 def _is_true(value: str) -> bool:
@@ -37,6 +41,7 @@ def _fleet(context: LaunchContext) -> list[Action]:
             str(nav2_share / "map" / f"{cfg.map}.yaml"),
             use_sim_time=USE_SIM_TIME,
             slam=_is_true(LaunchConfiguration("slam").perform(context)),
+            accumulated_scans=ACCUMULATED_SCANS,
         )
     )
     actions += [

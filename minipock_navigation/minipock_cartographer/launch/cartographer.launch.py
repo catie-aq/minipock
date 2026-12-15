@@ -28,13 +28,17 @@ from launch_ros.actions import Node, PushROSNamespace, SetRemap
 from launch_ros.parameter_descriptions import ParameterValue
 
 NAMESPACE_MARKER = "__NS__"
+ACCUMULATED_SCANS_MARKER = "__ACCUMULATED_SCANS__"
 LUA_BASENAME = "minipock_2d.lua"
 
 
-def _render(source: Path, namespace: str, directory: Path) -> Path:
-    """Write `source` into `directory` with the namespace marker replaced."""
+def _render(source: Path, directory: Path, markers: dict[str, str]) -> Path:
+    """Write `source` into `directory` with each marker replaced by its value."""
+    text = source.read_text()
+    for marker, value in markers.items():
+        text = text.replace(marker, value)
     target = directory / source.name
-    target.write_text(source.read_text().replace(NAMESPACE_MARKER, namespace))
+    target.write_text(text)
     return target
 
 
@@ -43,8 +47,10 @@ def _cartographer(context: LaunchContext) -> list[GroupAction]:
     share = Path(get_package_share_directory("minipock_cartographer"))
     namespace = LaunchConfiguration("namespace").perform(context)
     directory = Path(tempfile.mkdtemp(prefix=f"cartographer_{namespace}_"))
-    lua = _render(share / "config" / LUA_BASENAME, namespace, directory)
-    rviz = _render(share / "rviz" / "cartographer.rviz", namespace, directory)
+    accumulated = str(int(LaunchConfiguration("accumulated_scans").perform(context)))
+    markers = {NAMESPACE_MARKER: namespace, ACCUMULATED_SCANS_MARKER: accumulated}
+    lua = _render(share / "config" / LUA_BASENAME, directory, markers)
+    rviz = _render(share / "rviz" / "cartographer.rviz", directory, markers)
     use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
     return [
         GroupAction(
@@ -93,7 +99,8 @@ def generate_launch_description() -> LaunchDescription:
         The launch description. Arguments: `namespace` (without trailing slash),
         `use_sim_time`, `resolution` (occupancy grid cell size, in meters), `map_topic`
         (default `map`, relative: `/<namespace>/map`; `/map` for Nav2 in SLAM mode) and
-        `start_rviz`. The map is in the `map` frame.
+        `start_rviz`, `accumulated_scans` (scans gathered before each scan matching, default 1).
+        The map is in the `map` frame.
     """
     return LaunchDescription(
         [
@@ -102,6 +109,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("resolution", default_value="0.05"),
             DeclareLaunchArgument("map_topic", default_value="map"),
             DeclareLaunchArgument("start_rviz", default_value="true"),
+            DeclareLaunchArgument("accumulated_scans", default_value="1"),
             OpaqueFunction(function=_cartographer),
         ]
     )
