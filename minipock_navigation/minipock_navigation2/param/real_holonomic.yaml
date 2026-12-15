@@ -33,16 +33,23 @@ behavior_server:
   ros__parameters:
     max_rotational_vel: 1.0
 
-# Slow down earlier: obstacles 2 s ahead instead of 1.2 s.
-# base_shift_correction moves each scan with the odometry between its stamp and now: the
-# firmware odometry comes at 6.7 Hz with up to 0.3 s of delay, the lookup failed ("extrapolation
-# into the future"), the scan source turned invalid and the robot stopped (minipock_0, 15/12).
-# The LiDAR is fixed on the robot: the scan is used as it is.
-collision_monitor:
-  ros__parameters:
-    base_shift_correction: false
-    FootprintApproach:
-      time_before_collision: 2.0
+# base_shift_correction stays on (default): with the firmware odometry at 20 Hz or more and 10 to
+# 30 ms old, the TF lookup waits less than transform_tolerance. If the odometry stalls (seen on
+# minipock_0 at 50 Hz, 16/12), the lookup fails, the scan source turns invalid and the robot
+# stops. time_before_collision stays at 1.2 s (common.yaml): 2 s slowed the robot near every wall
+# of the office.
+
+# 2 cm of margin on each side: the pose on the Cartographer map and the odometry err by a few cm,
+# and MPPI drove the 0.17 m simulation radius along the walls. A 0.65 m door still costs under 100.
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      robot_radius: 0.20
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      robot_radius: 0.20
 
 # AMCL: the simulation (common.yaml) has exact odometry and a LiDAR with 0.01 m of noise, hence
 # odometry noises of 0.05, sigma_hit 0.1, the sharper likelihood_field_prob model and an update
