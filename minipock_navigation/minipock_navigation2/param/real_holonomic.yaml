@@ -34,8 +34,13 @@ behavior_server:
     max_rotational_vel: 1.0
 
 # Slow down earlier: obstacles 2 s ahead instead of 1.2 s.
+# base_shift_correction moves each scan with the odometry between its stamp and now: the
+# firmware odometry comes at 6.7 Hz with up to 0.3 s of delay, the lookup failed ("extrapolation
+# into the future"), the scan source turned invalid and the robot stopped (minipock_0, 15/12).
+# The LiDAR is fixed on the robot: the scan is used as it is.
 collision_monitor:
   ros__parameters:
+    base_shift_correction: false
     FootprintApproach:
       time_before_collision: 2.0
 
