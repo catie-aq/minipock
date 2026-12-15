@@ -6,11 +6,13 @@ import pytest
 import rclpy
 from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import PoseStamped
+from sensor_msgs.msg import LaserScan
 
 from minipock_bringup.odometry import POSE_VARIANCES, TWIST_VARIANCES
 from minipock_bringup.raw_data_transformer import (
     RawDataTransformer,
     odometry_message,
+    scan_message,
     transform_message,
 )
 
@@ -104,3 +106,31 @@ def test_stamp_moving_forward_does_not_warn(
     node._on_odom(_pose(6, x=1.0))
     assert published[1].twist.twist.linear.x == pytest.approx(1.0)
     assert logger.warnings == []
+
+
+def _scan(range_min: float) -> LaserScan:
+    msg = LaserScan()
+    msg.header.stamp = TimeMsg(sec=3)
+    msg.header.frame_id = "lds_01_link"
+    msg.angle_min, msg.angle_max = 1.0, 2.5
+    msg.range_min, msg.range_max = range_min, 12.0
+    msg.ranges = [0.14, 2.0]
+    return msg
+
+
+def test_scan_message_raises_range_min() -> None:
+    # Points of the robot itself (0.14 m) fall under range_min: costmaps, collision_monitor and
+    # AMCL skip them.
+    scan = scan_message(_scan(0.02), "minipock_0/lidar_link", 0.2)
+    assert scan.range_min == pytest.approx(0.2)
+    assert scan.header.frame_id == "minipock_0/lidar_link"
+    assert scan.header.stamp == TimeMsg(sec=3)
+    assert list(scan.ranges) == pytest.approx([0.14, 2.0])
+
+
+def test_scan_message_keeps_a_higher_firmware_range_min() -> None:
+    assert scan_message(_scan(0.3), "minipock_0/lidar_link", 0.2).range_min == pytest.approx(0.3)
+
+
+def test_scan_range_min_defaults_to_no_change(node: RawDataTransformer) -> None:
+    assert node.get_parameter("scan_range_min").value == 0.0
