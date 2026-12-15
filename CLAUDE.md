@@ -335,7 +335,8 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   nulles, `POSE_VARIANCES` et `TWIST_VARIANCES` de `odometry.py`, à affiner sur
   le robot), `scan` (horodatage du firmware gardé, frame
   remplacée par le paramètre `scan_frame_id`, défaut `<ns>/lidar_link`, car le
-  firmware envoie encore `lds_01_link` ; scans vides, `range_max <= range_min`
+  firmware envoie encore `lds_01_link` ; secteurs assemblés en tours de 360°,
+  voir plus bas ; scans vides, `range_max <= range_min`
   ou `angle_max <= angle_min` jetés, Cartographer s'arrêtant sur les premiers ;
   points du robot lui-même mis à 0, voir plus bas) et le seul TF
   `<ns>/odom → <ns>/base_footprint`. `odom` et `scan` sont publiés en QoS
@@ -357,17 +358,43 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   `nav2_params` a donc le profil prudent, et `sim.launch.py` ne l'applique
   jamais (`test_real_*` de `test_nav2_params.py`, `test_real_launch_*` et
   `test_sim_launch_never_applies_the_real_profile` de `test_slam_launch.py`). Le firmware garde la dernière consigne quand les
-  commandes cessent (perte du Wi-Fi, PC planté), d'où 0,3 m/s (marche arrière
-  0,25 m/s en holonome, 0,15 m/s en différentiel), 1,0 rad/s, 0,5 m/s² et un
-  collision monitor qui regarde 2 s devant ; aucune borne, marche arrière
-  comprise, ne dépasse celle de la simulation. L'AMCL y garde les valeurs
+  commandes cessent (perte du Wi-Fi, PC planté), d'où 1,0 rad/s et 0,5 m/s² ;
+  aucune borne, marche arrière comprise, ne dépasse celle de la simulation.
+  `robot_radius` 0,20 m dans les deux costmaps (0,17 en simulation : la pose sur
+  la carte Cartographer et l'odométrie se trompent de quelques cm) et collision
+  monitor à 1,2 s comme en simulation (à 2 s, il freinait près de chaque mur). L'AMCL y garde les valeurs
   d'avant le réglage en simulation, qui reposent sur une odométrie exacte et un
   LiDAR peu bruité : `likelihood_field`, `sigma_hit` 0,2, `alpha1`, `alpha2`,
   `alpha3`, `alpha5` à 0,2, mise à jour tous les 0,25 m ou 0,2 rad. Valeurs à
   régler sur le robot (glissement des roues, bruit du LD19, carte Cartographer
   moins propre).
+- Différentiel réel : Regulated Pure Pursuit à la place de MPPI
+  (`real_differential.yaml`, `test_real_differential_uses_regulated_pure_pursuit`),
+  0,5 m/s comme en simulation, sans marche arrière. MPPI n'y a jamais commandé
+  plus de 0,10 m/s et zigzaguait autour d'un plan droit. Le robot met environ
+  0,6 s à inverser sa rotation (accélération angulaire du firmware) : avec une
+  visée de 0,25 m, la commande de rotation saturait à ±1 rad/s et le robot
+  zigzaguait, d'où une visée d'au moins 0,5 m, une rotation sur place à
+  0,6 rad/s au-delà de 1,2 rad d'écart de cap seulement, et 1,5 rad/s² dans le
+  velocity smoother. Les clés MPPI de `common.yaml` restent dans `FollowPath`,
+  ignorées par RPP. Mesuré le 15/12 : trajets de 2 à 6 m réussis à 0,5 m/s ;
+  reste un trajet de 4,5 m sur lequel il n'a pas progressé assez (« Failed to
+  make progress »).
+- Holonome réel : MPPI à 0,3 m/s (marche arrière 0,25 m/s). Dans les 0,5
+  derniers mètres, là où les critics de suivi du plan se coupent, il garde sa
+  vitesse au dernier virage du plan au lieu de tourner, dépasse le but de 0,5 à
+  0,7 m et s'arrête devant le mur (collision monitor). Cause non trouvée : ni
+  la charge CPU, ni les horloges, ni les repères (en vx pur, il va droit à 2°
+  près).
 - LiDAR du firmware : le LD19 est publié par secteurs de 132 points sur environ
   94° à 38 Hz (360° à 10 Hz en simulation), `angle_max` pouvant dépasser 2π.
+  `raw_data_transformer` (`TurnAssembler`, `test_scan_turns.py`) les range par
+  angle dans un tour de 360° (une case par incrément, le point le plus récent
+  gagne) et publie `scan` à chaque tour complet (environ 500 points à 9 Hz,
+  `angle_min` 0, stamp du dernier secteur) ; un trou de plus de 0,5 s jette le
+  tour en cours. Sur un secteur de 94°, Cartographer faisait tourner la pose
+  d'environ 20° robot immobile, et le collision monitor ne voyait qu'un quart
+  du tour à chaque cycle (« approach » puis « continue » toutes les 40 à 60 ms).
   Le LiDAR voit une partie du robot à 0,14 m entre 70 et 90° (repère
   `lidar_link`) : `robot.launch.py` passe à `raw_data_transformer` un masque
   angulaire (`self_mask_min_angle`, `self_mask_max_angle`, `self_mask_range` :
@@ -375,17 +402,20 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   scan ; une portée nulle désactive le masque (défaut). Un `range_min` global
   cacherait aussi les obstacles au contact. Masque mesuré sur l'holonome, à
   vérifier sur chaque robot.
-- Cartographer en réel : `real.launch.py` accumule 4 secteurs par recalage
-  (`accumulated_scans`, marqueur `__ACCUMULATED_SCANS__` du lua, 1 en
-  simulation). Recalé seul, un secteur de 94° faisait tourner la pose d'environ
-  20° robot immobile (1,4° avec 4 secteurs ; `test_slam_launch.py`).
-- Odométrie du firmware : 6,7 Hz (période de la boucle principale de la carte
-  moteur), 150 à 300 ms de retard, déplacements surestimés de 10 à 40 % et cap
-  qui dérive. D'où, dans `real_holonomic.yaml`, `base_shift_correction: false`
-  pour le collision monitor (sinon il extrapole la TF dans le futur, déclare la
-  source invalide et arrête le robot) et `xy_goal_tolerance` 0,10 m. Nav2 en
-  réel dépasse encore ses buts tant que l'odométrie n'est pas corrigée côté
-  firmware et étalonnée.
+- Odométrie du firmware : 20 Hz (`MAIN_THREAD_RATE` de la carte moteur, 6,7 Hz
+  avant le 15/12), 2 à 10 ms d'âge avec la synchronisation périodique de
+  l'horloge, déplacement surestimé d'environ 3,5 % en ligne droite. À 50 Hz,
+  des trames aberrantes (y à 0) et des figeages jusqu'à 31 s. Le collision
+  monitor garde `base_shift_correction` (défaut) : une odométrie figée fait
+  échouer sa recherche TF et arrête le robot. `xy_goal_tolerance` 0,10 m en
+  holonome. Sans synchronisation périodique, l'horloge du firmware dérivait
+  d'environ 75 ppm (30 ms de retard au bout d'une heure de session).
+- Défauts du firmware vus le 15/12, à corriger côté Zephyr : une pose
+  exactement nulle (robot qui vient de démarrer et n'a pas bougé) donne une
+  trame UART plus courte (proto3 n'encode pas les champs à 0) que Zephyr jette,
+  donc aucune odométrie tant que le robot n'a pas été poussé ; des messages
+  mélangés entre threads (un scan publié sur `odom_raw`) arrêtent l'agent
+  micro-ROS (`fastcdr::BadParamException`) et ont fait tomber Cartographer.
 - Obstacles sous le plan du LiDAR (0,1475 m) : invisibles au scan, donc au
   costmap local et au collision monitor. Seuls ceux de la carte sont évités, par
   le plan global ; une chaise déplacée, un pied de table ou un câble au sol ne le
