@@ -92,8 +92,8 @@ def test_stamp_not_moving_forward_warns(
     published, logger = _capture(node, monkeypatch)
     node._on_odom(_pose(5))
     node._on_odom(_pose(second_stamp[0], x=1.0, nanosec=second_stamp[1]))
-    assert len(published) == 2
-    assert published[1].twist.twist.linear.x == 0.0
+    # Dropped: Cartographer aborts on two odometries with the same time.
+    assert len(published) == 1
     assert len(logger.warnings) == 1
     assert "synchronization" in logger.warnings[0]
 
