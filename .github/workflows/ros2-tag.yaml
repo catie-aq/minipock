@@ -11,3 +11,26 @@ jobs:
     uses: catie-aq/ros_workflows/.github/workflows/ros-tag.yml@main
     with:
       path: "minipock/package.xml"
+  # A tag pushed with GITHUB_TOKEN does not trigger docker.yaml, but a workflow_dispatch does:
+  # run it on the new tag so that the images get the version tags (<version>-base, -real...).
+  docker-images:
+    needs: ros-tag
+    if: ${{ needs.ros-tag.outputs.bump == 'true' }}
+    runs-on:
+      group: "default"
+    permissions:
+      actions: write
+    steps:
+      # github-script runs on the runner's own Node: no gh CLI needed on the self-hosted runner.
+      - name: Build the Docker images of the new version
+        uses: actions/github-script@v7
+        env:
+          VERSION: ${{ needs.ros-tag.outputs.version }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "docker.yaml",
+              ref: process.env.VERSION,
+            });
