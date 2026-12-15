@@ -368,24 +368,28 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   `alpha3`, `alpha5` à 0,2, mise à jour tous les 0,25 m ou 0,2 rad. Valeurs à
   régler sur le robot (glissement des roues, bruit du LD19, carte Cartographer
   moins propre).
-- Différentiel réel : Regulated Pure Pursuit à la place de MPPI
-  (`real_differential.yaml`, `test_real_differential_uses_regulated_pure_pursuit`),
-  0,5 m/s comme en simulation, sans marche arrière. MPPI n'y a jamais commandé
+- Robots réels : Regulated Pure Pursuit à la place de MPPI, mêmes réglages
+  pour les deux cinématiques (`real_differential.yaml`, `real_holonomic.yaml`,
+  `test_real_robots_use_regulated_pure_pursuit`), 0,5 m/s, sans marche arrière
+  ni vitesse latérale. Sur le différentiel, MPPI n'a jamais commandé
   plus de 0,10 m/s et zigzaguait autour d'un plan droit. Le robot met environ
   0,6 s à inverser sa rotation (accélération angulaire du firmware) : avec une
   visée de 0,25 m, la commande de rotation saturait à ±1 rad/s et le robot
   zigzaguait, d'où une visée d'au moins 0,5 m, une rotation sur place à
   0,6 rad/s au-delà de 1,2 rad d'écart de cap seulement, et 1,5 rad/s² dans le
   velocity smoother. Les clés MPPI de `common.yaml` restent dans `FollowPath`,
-  ignorées par RPP. Mesuré le 15/12 : trajets de 2 à 6 m réussis à 0,5 m/s ;
-  reste un trajet de 4,5 m sur lequel il n'a pas progressé assez (« Failed to
-  make progress »).
-- Holonome réel : MPPI à 0,3 m/s (marche arrière 0,25 m/s). Dans les 0,5
-  derniers mètres, là où les critics de suivi du plan se coupent, il garde sa
-  vitesse au dernier virage du plan au lieu de tourner, dépasse le but de 0,5 à
-  0,7 m et s'arrête devant le mur (collision monitor). Cause non trouvée : ni
-  la charge CPU, ni les horloges, ni les repères (en vx pur, il va droit à 2°
-  près).
+  ignorées par RPP. Mesuré le 15/12 sur le différentiel : trajets de 2 à 6 m
+  réussis à 0,5 m/s ; reste un trajet de 4,5 m sur lequel il n'a pas progressé
+  assez (« Failed to make progress »).
+- Holonome réel : MPPI y commandait 0,15 m/s au plus et dépassait ses buts de
+  0,4 à 0,7 m, jusqu'au mur. MPPI prédit le robot à partir de la vitesse
+  mesurée et suppose qu'il suit chaque commande tout de suite ; le robot
+  atteint une vitesse commandée 0,3 à 0,5 s plus tard et met jusqu'à 1 s à
+  s'arrêter. Avec `ax_max` à 2,0 m/s², MPPI roulait à 0,3 m/s mais dépassait
+  encore de 0,4 m. En RPP (15/12) : 0,5 m/s, arrêt à moins de 5 cm du but, un
+  trajet de 4,1 m en 20 s ; un départ à 80° du plan a échoué une fois
+  (« Failed to make progress », rotation lente à démarrer). MPPI et le
+  déplacement latéral pourront revenir quand le firmware répondra plus vite.
 - LiDAR du firmware : le LD19 est publié par secteurs de 132 points sur environ
   94° à 38 Hz (360° à 10 Hz en simulation), `angle_max` pouvant dépasser 2π.
   `raw_data_transformer` (`TurnAssembler`, `test_scan_turns.py`) les range par
