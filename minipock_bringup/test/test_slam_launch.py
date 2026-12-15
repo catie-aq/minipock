@@ -90,8 +90,6 @@ def test_slam_replaces_map_server_and_amcl(launch: str, tmp_path: Path) -> None:
         "use_sim_time": "true" if launch == "sim" else "false",
         "map_topic": MAP_TOPIC,
         "start_rviz": "false",
-        # The real LD19 sends 94 degree sectors: Cartographer matches 4 of them (a full turn).
-        "accumulated_scans": "1" if launch == "sim" else "4",
     }
     # Nav2 still runs for the robot, on the map Cartographer publishes.
     assert "robot.launch.py" in includes
