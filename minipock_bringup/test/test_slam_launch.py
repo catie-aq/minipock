@@ -144,8 +144,8 @@ def test_real_launch_applies_the_cautious_profile() -> None:
     # two_robots.yaml has no nav2_params: the real launch applies the profile by itself.
     params = _nav2_params(_fleet_actions("real", str(DATA / "two_robots.yaml"), slam="false"))
     assert sorted(params) == ["minipock_0", "minipock_1"]
-    # minipock_0 is holonomic (0.3 m/s), minipock_1 differential (0.5 m/s, Regulated Pure Pursuit).
-    for name, top_speed in (("minipock_0", 0.3), ("minipock_1", 0.5)):
+    # minipock_0 is holonomic, minipock_1 differential: both at 0.5 m/s (Regulated Pure Pursuit).
+    for name, top_speed in (("minipock_0", 0.5), ("minipock_1", 0.5)):
         robot = params[name]
         smoother = robot["velocity_smoother"]["ros__parameters"]
         amcl = robot["amcl"]["ros__parameters"]

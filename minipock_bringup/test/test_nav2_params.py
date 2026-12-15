@@ -430,10 +430,9 @@ def test_inflation_cost_low_in_doors(mode: str) -> None:
 
 
 # Top speeds of the real robots: the firmware keeps the last command when the commands stop, so a
-# lost link leaves the robot this far further per second. The differential robot runs at the
-# simulation speed (validated on the robot with Regulated Pure Pursuit), the holonomic one stays
-# at 0.3 m/s.
-REAL_MAX_LINEAR_VELOCITY = {"differential": 0.5, "holonomic": 0.3}
+# lost link leaves the robot this far further per second. Both robots run at 0.5 m/s with Regulated
+# Pure Pursuit (validated on the robots, 15/12).
+REAL_MAX_LINEAR_VELOCITY = {"differential": 0.5, "holonomic": 0.5}
 REAL_MAX_ANGULAR_VELOCITY = 1.0
 RPP_PLUGIN = "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
@@ -513,25 +512,27 @@ def test_real_profile_consistent(mode: str) -> None:
 
 # The real differential robot needs about 0.6 s to reverse its rotation (firmware angular
 # acceleration pi rad/s2). With a 0.25 m lookahead, RPP steering saturated at +-1 rad/s and the
-# robot zigzagged around the plan; MPPI never commanded more than 0.10 m/s on that robot.
+# robot zigzagged around the plan; MPPI never commanded more than 0.10 m/s on that robot. The real
+# holonomic robot reaches a commanded speed 0.3 to 0.5 s late: MPPI overshot its goals by 0.4 to
+# 0.7 m there.
 RPP_MIN_LOOKAHEAD = 0.5
 
 
-def test_real_differential_uses_regulated_pure_pursuit() -> None:
-    follow = _params(_render("differential", profile=REAL_PROFILE), "controller_server")[
-        "FollowPath"
-    ]
+@pytest.mark.parametrize("mode", MODES)
+def test_real_robots_use_regulated_pure_pursuit(mode: str) -> None:
+    params = _render(mode, profile=REAL_PROFILE)
+    follow = _params(params, "controller_server")["FollowPath"]
     assert _is_rpp(follow)
     assert follow["min_lookahead_dist"] >= RPP_MIN_LOOKAHEAD
     assert follow["min_lookahead_dist"] <= follow["lookahead_dist"] <= follow["max_lookahead_dist"]
     # In-place rotations only for large heading errors: each one overshot by 25 to 40 degrees.
     assert follow["rotate_to_heading_min_angle"] > math.pi / 4
     assert follow["use_collision_detection"] is True
-    # The holonomic robot keeps MPPI: RPP never commands a lateral velocity.
-    holonomic = _params(_render("holonomic", profile=REAL_PROFILE), "controller_server")
-    assert not _is_rpp(holonomic["FollowPath"])
-    # The simulation keeps MPPI for both robots.
-    assert not _is_rpp(_params(_render("differential"), "controller_server")["FollowPath"])
+    # RPP never commands a lateral velocity: the smoother keeps the holonomic robot at vy = 0.
+    smoother = _params(params, "velocity_smoother")
+    assert smoother["max_velocity"][1] == smoother["min_velocity"][1] == 0.0
+    # The simulation keeps MPPI.
+    assert not _is_rpp(_params(_render(mode), "controller_server")["FollowPath"])
 
 
 # Stopping distance at the top speed: reaction time (scan period 0.1 s, local costmap update
