@@ -1,6 +1,7 @@
 """Shape the raw odometry and scan of a real MiniPock into standard ROS messages and TF."""
 
 import contextlib
+import math
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, TransformStamped
@@ -74,21 +75,35 @@ def transform_message(odom: Odometry) -> TransformStamped:
     return transform
 
 
-def scan_message(msg: LaserScan, frame: str, range_min: float) -> LaserScan:
-    """Return the firmware scan with its frame replaced and its `range_min` raised.
+SelfMask = tuple[float, float, float]
+"""`(min_angle, max_angle, max_range)`: the LiDAR points of the robot itself, in radians and m."""
+
+_ANGLE_EPSILON = 1e-6
+
+
+def scan_message(msg: LaserScan, frame: str, self_mask: SelfMask | None) -> LaserScan:
+    """Return the firmware scan with its frame replaced and the robot's own points removed.
 
     Args:
         msg: Firmware scan, changed in place.
         frame: Frame written in the scan.
-        range_min: Lowest `range_min` of the scan, in meters. The consumers (costmaps,
-            collision_monitor, AMCL) skip the points under it, such as the parts of the robot
-            seen by the LiDAR. A higher firmware value is kept.
+        self_mask: Points with an angle (modulo 2 pi) in `[min_angle, max_angle)` closer than
+            `max_range` are set to 0, under `range_min`: the consumers (costmaps,
+            collision_monitor, AMCL, Cartographer) skip them. `None` keeps every point.
 
     Returns:
         `msg`.
     """
     msg.header.frame_id = frame
-    msg.range_min = max(msg.range_min, range_min)
+    if self_mask is not None:
+        min_angle, max_angle, max_range = self_mask
+        ranges = list(msg.ranges)
+        for i, distance in enumerate(ranges):
+            angle = (msg.angle_min + i * msg.angle_increment) % (2 * math.pi)
+            inside = min_angle - _ANGLE_EPSILON <= angle < max_angle - _ANGLE_EPSILON
+            if inside and distance < max_range:
+                ranges[i] = 0.0
+        msg.ranges = ranges
     return msg
 
 
@@ -97,7 +112,7 @@ class RawDataTransformer(Node):
 
     Inputs: `odom_raw` (`PoseStamped`, pose of the robot in its odometry frame) and `scan_raw`
     (`LaserScan`). Outputs: `odom` (`Odometry`, pose and body-frame twist), `scan` (stamp kept,
-    frame set to `scan_frame_id`, `range_min` raised to `scan_range_min`) and the
+    frame set to `scan_frame_id`, robot's own points removed, see `self_mask_*`) and the
     `<ns>/odom -> <ns>/base_footprint` transform.
     """
 
@@ -116,15 +131,23 @@ class RawDataTransformer(Node):
         self._scan_frame = self._declare_frame(
             "scan_frame_id", f"{prefix}lidar_link", "Frame written in the republished scans"
         )
-        self._scan_range_min = self.declare_parameter(
-            "scan_range_min",
-            0.0,
-            ParameterDescriptor(
-                description="Lowest range_min of the republished scans, in meters",
-                type=ParameterType.PARAMETER_DOUBLE,
-                read_only=True,
-            ),
-        ).value
+        # Part of the robot hides the LiDAR in one sector: those points are removed, closer
+        # obstacles elsewhere stay visible. self_mask_range 0 keeps every point.
+        mask = [
+            self.declare_parameter(
+                name,
+                0.0,
+                ParameterDescriptor(
+                    description=description, type=ParameterType.PARAMETER_DOUBLE, read_only=True
+                ),
+            ).value
+            for name, description in (
+                ("self_mask_min_angle", "Start of the sector hidden by the robot, in radians"),
+                ("self_mask_max_angle", "End of the sector hidden by the robot, in radians"),
+                ("self_mask_range", "Points of that sector closer than this are removed, in m"),
+            )
+        ]
+        self._self_mask: SelfMask | None = tuple(mask) if mask[2] > 0 else None
 
         self._odom_publisher = self.create_publisher(Odometry, "odom", qos_profile_sensor_data)
         self._scan_publisher = self.create_publisher(LaserScan, "scan", qos_profile_sensor_data)
@@ -170,15 +193,14 @@ class RawDataTransformer(Node):
                 "Dropping a scan with angle_max <= angle_min", throttle_duration_sec=_WARN_PERIOD
             )
             return
-        if msg.range_max <= max(msg.range_min, self._scan_range_min):
-            # The firmware sometimes sends an empty scan with range_min = range_max = 0:
-            # Cartographer aborts on range_max < range_min.
+        if not msg.ranges or msg.range_max <= msg.range_min:
+            # The firmware sometimes sends an empty scan with range_min = range_max = 0.
             self.get_logger().warning(
-                f"Dropping a scan with range_max {msg.range_max:.2f} m under range_min",
+                "Dropping an empty scan or one with range_max <= range_min",
                 throttle_duration_sec=_WARN_PERIOD,
             )
             return
-        self._scan_publisher.publish(scan_message(msg, self._scan_frame, self._scan_range_min))
+        self._scan_publisher.publish(scan_message(msg, self._scan_frame, self._self_mask))
 
 
 def main(args: list[str] | None = None) -> None:
