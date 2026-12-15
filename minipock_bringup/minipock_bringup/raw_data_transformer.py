@@ -74,12 +74,31 @@ def transform_message(odom: Odometry) -> TransformStamped:
     return transform
 
 
+def scan_message(msg: LaserScan, frame: str, range_min: float) -> LaserScan:
+    """Return the firmware scan with its frame replaced and its `range_min` raised.
+
+    Args:
+        msg: Firmware scan, changed in place.
+        frame: Frame written in the scan.
+        range_min: Lowest `range_min` of the scan, in meters. The consumers (costmaps,
+            collision_monitor, AMCL) skip the points under it, such as the parts of the robot
+            seen by the LiDAR. A higher firmware value is kept.
+
+    Returns:
+        `msg`.
+    """
+    msg.header.frame_id = frame
+    msg.range_min = max(msg.range_min, range_min)
+    return msg
+
+
 class RawDataTransformer(Node):
     """Republish the firmware topics of one robot, in the robot namespace.
 
     Inputs: `odom_raw` (`PoseStamped`, pose of the robot in its odometry frame) and `scan_raw`
     (`LaserScan`). Outputs: `odom` (`Odometry`, pose and body-frame twist), `scan` (stamp kept,
-    frame set to `scan_frame_id`) and the `<ns>/odom -> <ns>/base_footprint` transform.
+    frame set to `scan_frame_id`, `range_min` raised to `scan_range_min`) and the
+    `<ns>/odom -> <ns>/base_footprint` transform.
     """
 
     def __init__(self) -> None:
@@ -97,6 +116,15 @@ class RawDataTransformer(Node):
         self._scan_frame = self._declare_frame(
             "scan_frame_id", f"{prefix}lidar_link", "Frame written in the republished scans"
         )
+        self._scan_range_min = self.declare_parameter(
+            "scan_range_min",
+            0.0,
+            ParameterDescriptor(
+                description="Lowest range_min of the republished scans, in meters",
+                type=ParameterType.PARAMETER_DOUBLE,
+                read_only=True,
+            ),
+        ).value
 
         self._odom_publisher = self.create_publisher(Odometry, "odom", qos_profile_sensor_data)
         self._scan_publisher = self.create_publisher(LaserScan, "scan", qos_profile_sensor_data)
@@ -140,8 +168,7 @@ class RawDataTransformer(Node):
                 "Dropping a scan with angle_max <= angle_min", throttle_duration_sec=_WARN_PERIOD
             )
             return
-        msg.header.frame_id = self._scan_frame
-        self._scan_publisher.publish(msg)
+        self._scan_publisher.publish(scan_message(msg, self._scan_frame, self._scan_range_min))
 
 
 def main(args: list[str] | None = None) -> None:

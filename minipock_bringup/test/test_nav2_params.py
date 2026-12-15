@@ -207,6 +207,13 @@ def test_amcl_localization_settings(mode: str) -> None:
     assert checker["xy_goal_tolerance"] > AMCL_POSITION_ERROR
 
 
+def test_real_holonomic_goal_tolerance_tighter_than_simulation() -> None:
+    real = _params(_render("holonomic", profile=REAL_PROFILE), "controller_server")
+    sim = _params(_render("holonomic"), "controller_server")
+    tolerance = real["general_goal_checker"]["xy_goal_tolerance"]
+    assert AMCL_POSITION_ERROR < tolerance < sim["general_goal_checker"]["xy_goal_tolerance"]
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_real_profile_keeps_cautious_amcl(mode: str) -> None:
     # Simulated odometry is exact and the simulated LiDAR has 0.01 m of noise; the real wheels
