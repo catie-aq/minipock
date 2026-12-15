@@ -149,12 +149,14 @@ class RawDataTransformer(Node):
             dt = (stamp - previous_stamp).nanoseconds * 1e-9
             if dt <= 0:
                 # Equal or backward stamps: the firmware clock is not synchronized (micro-ROS
-                # time sync lost or not done). The twist is zero until stamps move forward.
+                # time sync lost or not done). The message is dropped: Cartographer aborts on
+                # two odometries with the same time.
                 self.get_logger().warning(
-                    f"Odometry stamp did not move forward (dt = {dt:.3f} s): twist set to "
-                    "zero; check the firmware time synchronization",
+                    f"Odometry stamp did not move forward (dt = {dt:.3f} s): message dropped; "
+                    "check the firmware time synchronization",
                     throttle_duration_sec=_WARN_PERIOD,
                 )
+                return
             twist = body_twist(previous_pose, pose, dt)
         self._previous = (pose, stamp)
 
