@@ -207,6 +207,13 @@ def test_amcl_localization_settings(mode: str) -> None:
     assert checker["xy_goal_tolerance"] > AMCL_POSITION_ERROR
 
 
+def test_real_collision_monitor_without_base_shift_correction() -> None:
+    # The late firmware odometry made the collision_monitor scan source invalid.
+    params = _render("holonomic", profile=REAL_PROFILE)
+    assert _params(params, "collision_monitor")["base_shift_correction"] is False
+    assert _params(_render("holonomic"), "collision_monitor")["base_shift_correction"] is True
+
+
 def test_real_holonomic_goal_tolerance_tighter_than_simulation() -> None:
     real = _params(_render("holonomic", profile=REAL_PROFILE), "controller_server")
     sim = _params(_render("holonomic"), "controller_server")
