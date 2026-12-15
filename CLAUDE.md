@@ -328,13 +328,16 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   micro-ROS (un seul agent UDP, port 8888, lancé par `real.launch.py`).
   `raw_data_transformer` (`minipock_bringup/launch/robot.launch.py`, un par
   namespace) les remet en forme : `odom` (`Odometry`, vitesse calculée dans le
-  repère du robot à partir de deux poses successives, nulle si les horodatages
-  sont égaux ou à rebours, avec un avertissement limité à un toutes les 5 s :
-  horloge du firmware non synchronisée ; covariances diagonales modestes et non
+  repère du robot à partir de deux poses successives ; un message dont
+  l'horodatage n'avance pas est jeté, avec un avertissement limité à un toutes
+  les 5 s : horloge du firmware non synchronisée, et Cartographer s'arrête sur
+  deux odométries au même instant ; covariances diagonales modestes et non
   nulles, `POSE_VARIANCES` et `TWIST_VARIANCES` de `odometry.py`, à affiner sur
   le robot), `scan` (horodatage du firmware gardé, frame
   remplacée par le paramètre `scan_frame_id`, défaut `<ns>/lidar_link`, car le
-  firmware envoie encore `lds_01_link`) et le seul TF
+  firmware envoie encore `lds_01_link` ; scans vides, `range_max <= range_min`
+  ou `angle_max <= angle_min` jetés, Cartographer s'arrêtant sur les premiers ;
+  points du robot lui-même mis à 0, voir plus bas) et le seul TF
   `<ns>/odom → <ns>/base_footprint`. `odom` et `scan` sont publiés en QoS
   capteur (`qos_profile_sensor_data`, best effort). Le même launch lance
   `joint_state_publisher` : le firmware ne publie pas l'état des roues.
@@ -363,13 +366,34 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   `alpha3`, `alpha5` à 0,2, mise à jour tous les 0,25 m ou 0,2 rad. Valeurs à
   régler sur le robot (glissement des roues, bruit du LD19, carte Cartographer
   moins propre).
+- LiDAR du firmware : le LD19 est publié par secteurs de 132 points sur environ
+  94° à 38 Hz (360° à 10 Hz en simulation), `angle_max` pouvant dépasser 2π.
+  Le LiDAR voit une partie du robot à 0,14 m entre 70 et 90° (repère
+  `lidar_link`) : `robot.launch.py` passe à `raw_data_transformer` un masque
+  angulaire (`self_mask_min_angle`, `self_mask_max_angle`, `self_mask_range` :
+  65 à 95°, moins de 0,20 m) qui met ces points à 0 sans toucher le reste du
+  scan ; une portée nulle désactive le masque (défaut). Un `range_min` global
+  cacherait aussi les obstacles au contact. Masque mesuré sur l'holonome, à
+  vérifier sur chaque robot.
+- Cartographer en réel : `real.launch.py` accumule 4 secteurs par recalage
+  (`accumulated_scans`, marqueur `__ACCUMULATED_SCANS__` du lua, 1 en
+  simulation). Recalé seul, un secteur de 94° faisait tourner la pose d'environ
+  20° robot immobile (1,4° avec 4 secteurs ; `test_slam_launch.py`).
+- Odométrie du firmware : 6,7 Hz (période de la boucle principale de la carte
+  moteur), 150 à 300 ms de retard, déplacements surestimés de 10 à 40 % et cap
+  qui dérive. D'où, dans `real_holonomic.yaml`, `base_shift_correction: false`
+  pour le collision monitor (sinon il extrapole la TF dans le futur, déclare la
+  source invalide et arrête le robot) et `xy_goal_tolerance` 0,10 m. Nav2 en
+  réel dépasse encore ses buts tant que l'odométrie n'est pas corrigée côté
+  firmware et étalonnée.
 - Obstacles sous le plan du LiDAR (0,1475 m) : invisibles au scan, donc au
   costmap local et au collision monitor. Seuls ceux de la carte sont évités, par
   le plan global ; une chaise déplacée, un pied de table ou un câble au sol ne le
   sont pas. En simulation, le robot a touché le cylindre de collision d'une
-  chaise de bureau quand l'AMCL dérivait de 0,3 m.
+  chaise de bureau quand l'AMCL dérivait de 0,3 m ; en réel, il s'est coincé
+  dans le piètement d'une chaise dont le LiDAR ne voyait que le pied central.
 - Réglé ou constaté en simulation seulement, à reprendre sur le robot réel :
-  `alpha4` de l'AMCL et `xy_goal_tolerance` (voir « Navigation ») ; le pic de
+  `alpha4` de l'AMCL (voir « Navigation ») ; le pic de
   vitesse angulaire de l'`OdometryPublisher` de gz-sim 8.11, à corriger à la
   source (gz-sim), d'ici là velocity smoother en boucle ouverte.
 
