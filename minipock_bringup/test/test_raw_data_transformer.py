@@ -1,5 +1,6 @@
 """Tests of the messages built by raw_data_transformer and of its stamp warning."""
 
+import math
 from collections.abc import Iterator
 
 import pytest
@@ -108,49 +109,71 @@ def test_stamp_moving_forward_does_not_warn(
     assert logger.warnings == []
 
 
-def _scan(range_min: float) -> LaserScan:
+def _scan(range_min: float, ranges: list[float] | None = None) -> LaserScan:
     msg = LaserScan()
     msg.header.stamp = TimeMsg(sec=3)
     msg.header.frame_id = "lds_01_link"
-    msg.angle_min, msg.angle_max = 1.0, 2.5
+    # 10 points every 5 degrees from 60 degrees: 60, 65, ..., 105.
+    msg.angle_min = math.radians(60.0)
+    msg.angle_increment = math.radians(5.0)
+    msg.angle_max = msg.angle_min + 9 * msg.angle_increment
     msg.range_min, msg.range_max = range_min, 12.0
-    msg.ranges = [0.14, 2.0]
+    msg.ranges = ranges if ranges is not None else [0.14] * 10
     return msg
 
 
-def test_scan_message_raises_range_min() -> None:
-    # Points of the robot itself (0.14 m) fall under range_min: costmaps, collision_monitor and
-    # AMCL skip them.
-    scan = scan_message(_scan(0.02), "minipock_0/lidar_link", 0.2)
-    assert scan.range_min == pytest.approx(0.2)
+MASK = (math.radians(65.0), math.radians(95.0), 0.20)
+
+
+def test_scan_message_masks_the_robot_sector() -> None:
+    # The robot itself, seen at 0.14 m between 65 and 95 degrees, becomes "no return" (0, under
+    # range_min): costmaps, collision_monitor and AMCL skip it. Nearby points outside the sector
+    # stay: an obstacle touching the robot is still seen.
+    scan = scan_message(_scan(0.02), "minipock_0/lidar_link", MASK)
     assert scan.header.frame_id == "minipock_0/lidar_link"
     assert scan.header.stamp == TimeMsg(sec=3)
-    assert list(scan.ranges) == pytest.approx([0.14, 2.0])
+    assert list(scan.ranges) == pytest.approx([0.14, 0, 0, 0, 0, 0, 0, 0.14, 0.14, 0.14])
+    assert scan.range_min == pytest.approx(0.02)
 
 
-def test_scan_message_keeps_a_higher_firmware_range_min() -> None:
-    assert scan_message(_scan(0.3), "minipock_0/lidar_link", 0.2).range_min == pytest.approx(0.3)
+def test_scan_message_keeps_far_points_in_the_robot_sector() -> None:
+    scan = scan_message(_scan(0.02, [2.0] * 10), "minipock_0/lidar_link", MASK)
+    assert list(scan.ranges) == pytest.approx([2.0] * 10)
 
 
-def test_scan_range_min_defaults_to_no_change(node: RawDataTransformer) -> None:
-    assert node.get_parameter("scan_range_min").value == 0.0
+def test_scan_message_masks_angles_past_a_full_turn() -> None:
+    # Since the firmware fix, a sector crossing 0 has angle_max above 2 pi.
+    msg = _scan(0.02)
+    msg.angle_min += 2 * math.pi
+    msg.angle_max += 2 * math.pi
+    scan = scan_message(msg, "minipock_0/lidar_link", MASK)
+    assert list(scan.ranges) == pytest.approx([0.14, 0, 0, 0, 0, 0, 0, 0.14, 0.14, 0.14])
 
 
-@pytest.mark.parametrize("range_max", [0.0, 0.1])
-def test_scan_with_range_max_under_range_min_dropped(
-    node: RawDataTransformer, monkeypatch: pytest.MonkeyPatch, range_max: float
+def test_scan_message_without_mask_keeps_every_point() -> None:
+    scan = scan_message(_scan(0.02), "minipock_0/lidar_link", None)
+    assert list(scan.ranges) == pytest.approx([0.14] * 10)
+
+
+def test_self_mask_defaults_to_none(node: RawDataTransformer) -> None:
+    assert node._self_mask is None
+
+
+@pytest.mark.parametrize("ranges", [[], None])
+def test_empty_scan_dropped(
+    node: RawDataTransformer, monkeypatch: pytest.MonkeyPatch, ranges: list | None
 ) -> None:
-    # The firmware sometimes sends an empty scan with range_min = range_max = 0: once range_min
-    # is raised, Cartographer aborts on range_max < range_min. Such scans are dropped.
+    # The firmware sometimes sends an empty scan with range_min = range_max = 0: Cartographer
+    # aborts on it once range_max < range_min. Such scans are dropped.
     published: list = []
     logger = _Logger()
-    monkeypatch.setattr(node, "_scan_range_min", 0.2)
     monkeypatch.setattr(node._scan_publisher, "publish", published.append)
     monkeypatch.setattr(node, "get_logger", lambda: logger)
-    bad = _scan(0.0)
-    bad.range_max = range_max
+    bad = _scan(0.0, [])
+    bad.range_max = 0.0
+    if ranges is None:
+        bad.ranges = [1.0]
     node._on_scan(bad)
     node._on_scan(_scan(0.02))
     assert len(published) == 1
-    assert published[0].range_min == pytest.approx(0.2)
     assert len(logger.warnings) == 1
