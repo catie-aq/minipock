@@ -144,11 +144,13 @@ def test_real_launch_applies_the_cautious_profile() -> None:
     # two_robots.yaml has no nav2_params: the real launch applies the profile by itself.
     params = _nav2_params(_fleet_actions("real", str(DATA / "two_robots.yaml"), slam="false"))
     assert sorted(params) == ["minipock_0", "minipock_1"]
-    for robot in params.values():
-        mppi = robot["controller_server"]["ros__parameters"]["FollowPath"]
+    # minipock_0 is holonomic (0.3 m/s), minipock_1 differential (0.5 m/s, Regulated Pure Pursuit).
+    for name, top_speed in (("minipock_0", 0.3), ("minipock_1", 0.5)):
+        robot = params[name]
+        smoother = robot["velocity_smoother"]["ros__parameters"]
         amcl = robot["amcl"]["ros__parameters"]
-        assert mppi["vx_max"] == pytest.approx(0.3)
-        assert mppi["wz_max"] == pytest.approx(1.0)
+        assert smoother["max_velocity"][0] == pytest.approx(top_speed)
+        assert smoother["max_velocity"][2] == pytest.approx(1.0)
         assert amcl["laser_model_type"] == "likelihood_field"
         assert amcl["update_min_d"] == pytest.approx(0.25)
 
