@@ -107,13 +107,102 @@ def scan_message(msg: LaserScan, frame: str, self_mask: SelfMask | None) -> Lase
     return msg
 
 
+def _seconds(msg: LaserScan) -> float:
+    return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+
+class TurnAssembler:
+    """Gather the LiDAR sectors of the firmware into full 360 degree turns.
+
+    The firmware publishes the LD19 by sectors of about 94 degrees at 38 Hz. A consumer that
+    keeps only the latest scan (collision_monitor) sees a quarter of the robot surroundings at a
+    time. The sectors are written into fixed bins over [0, 2 pi), and a full turn is returned once
+    the sectors added since the previous one span 2 pi, as the 360 degree scan of the simulation.
+    """
+
+    def __init__(self, max_gap: float = 0.5) -> None:
+        """Create an empty assembler.
+
+        Args:
+            max_gap: Seconds between two sectors above which the partial turn is dropped: its
+                points would be stale.
+        """
+        self._max_gap = max_gap
+        self._bins = 0
+        self._ranges: list[float] = []
+        self._intensities: list[float] = []
+        self._covered = 0.0
+        self._first_stamp: float | None = None
+        self._last_stamp: float | None = None
+        self._range_min = math.inf
+        self._range_max = 0.0
+
+    def _reset(self) -> None:
+        self._ranges = [0.0] * self._bins
+        self._intensities = [0.0] * self._bins
+        self._covered = 0.0
+        self._first_stamp = None
+        self._range_min = math.inf
+        self._range_max = 0.0
+
+    def add(self, msg: LaserScan) -> LaserScan | None:
+        """Add one sector and return the full turn it completes, if any.
+
+        Args:
+            msg: Sector with `angle_max > angle_min`, frame already set. Its angles may exceed
+                2 pi.
+
+        Returns:
+            The full turn (stamp and frame of `msg`, `angle_min` 0, one bin per firmware
+            increment, 0 where no point fell in this turn), or `None`.
+        """
+        if not self._bins:
+            self._bins = max(1, round(2 * math.pi / msg.angle_increment))
+            self._reset()
+        stamp = _seconds(msg)
+        if self._last_stamp is not None and abs(stamp - self._last_stamp) > self._max_gap:
+            self._reset()
+        self._last_stamp = stamp
+        if self._first_stamp is None:
+            self._first_stamp = stamp
+
+        width = 2 * math.pi / self._bins
+        with_intensities = len(msg.intensities) == len(msg.ranges)
+        for i, distance in enumerate(msg.ranges):
+            angle = (msg.angle_min + i * msg.angle_increment) % (2 * math.pi)
+            index = round(angle / width) % self._bins
+            self._ranges[index] = distance
+            if with_intensities:
+                self._intensities[index] = msg.intensities[i]
+        self._covered += msg.angle_max - msg.angle_min + msg.angle_increment
+        self._range_min = min(self._range_min, msg.range_min)
+        self._range_max = max(self._range_max, msg.range_max)
+        if self._covered < 2 * math.pi - width / 2:
+            return None
+
+        turn = LaserScan()
+        turn.header = Header(stamp=msg.header.stamp, frame_id=msg.header.frame_id)
+        turn.angle_min = 0.0
+        turn.angle_increment = width
+        turn.angle_max = (self._bins - 1) * width
+        turn.time_increment = 0.0
+        turn.scan_time = stamp - self._first_stamp
+        turn.range_min = self._range_min
+        turn.range_max = self._range_max
+        turn.ranges = self._ranges
+        turn.intensities = self._intensities if with_intensities else []
+        self._reset()
+        return turn
+
+
 class RawDataTransformer(Node):
     """Republish the firmware topics of one robot, in the robot namespace.
 
     Inputs: `odom_raw` (`PoseStamped`, pose of the robot in its odometry frame) and `scan_raw`
-    (`LaserScan`). Outputs: `odom` (`Odometry`, pose and body-frame twist), `scan` (stamp kept,
-    frame set to `scan_frame_id`, robot's own points removed, see `self_mask_*`) and the
-    `<ns>/odom -> <ns>/base_footprint` transform.
+    (`LaserScan`, sectors of a turn). Outputs: `odom` (`Odometry`, pose and body-frame twist),
+    `scan` (full 360 degree turns assembled from the sectors, see `TurnAssembler`, with the stamp
+    of their newest sector, frame set to `scan_frame_id`, robot's own points removed, see
+    `self_mask_*`) and the `<ns>/odom -> <ns>/base_footprint` transform.
     """
 
     def __init__(self) -> None:
@@ -153,6 +242,7 @@ class RawDataTransformer(Node):
         self._scan_publisher = self.create_publisher(LaserScan, "scan", qos_profile_sensor_data)
         self._tf_broadcaster = TransformBroadcaster(self)
         self._previous: tuple[Pose2D, Time] | None = None
+        self._turns = TurnAssembler()
 
         self.create_subscription(PoseStamped, "odom_raw", self._on_odom, qos_profile_sensor_data)
         self.create_subscription(LaserScan, "scan_raw", self._on_scan, qos_profile_sensor_data)
@@ -200,7 +290,9 @@ class RawDataTransformer(Node):
                 throttle_duration_sec=_WARN_PERIOD,
             )
             return
-        self._scan_publisher.publish(scan_message(msg, self._scan_frame, self._self_mask))
+        turn = self._turns.add(scan_message(msg, self._scan_frame, self._self_mask))
+        if turn is not None:
+            self._scan_publisher.publish(turn)
 
 
 def main(args: list[str] | None = None) -> None:
