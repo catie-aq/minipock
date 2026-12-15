@@ -168,6 +168,14 @@ class RawDataTransformer(Node):
                 "Dropping a scan with angle_max <= angle_min", throttle_duration_sec=_WARN_PERIOD
             )
             return
+        if msg.range_max <= max(msg.range_min, self._scan_range_min):
+            # The firmware sometimes sends an empty scan with range_min = range_max = 0:
+            # Cartographer aborts on range_max < range_min.
+            self.get_logger().warning(
+                f"Dropping a scan with range_max {msg.range_max:.2f} m under range_min",
+                throttle_duration_sec=_WARN_PERIOD,
+            )
+            return
         self._scan_publisher.publish(scan_message(msg, self._scan_frame, self._scan_range_min))
 
 

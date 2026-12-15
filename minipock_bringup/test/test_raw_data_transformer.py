@@ -134,3 +134,23 @@ def test_scan_message_keeps_a_higher_firmware_range_min() -> None:
 
 def test_scan_range_min_defaults_to_no_change(node: RawDataTransformer) -> None:
     assert node.get_parameter("scan_range_min").value == 0.0
+
+
+@pytest.mark.parametrize("range_max", [0.0, 0.1])
+def test_scan_with_range_max_under_range_min_dropped(
+    node: RawDataTransformer, monkeypatch: pytest.MonkeyPatch, range_max: float
+) -> None:
+    # The firmware sometimes sends an empty scan with range_min = range_max = 0: once range_min
+    # is raised, Cartographer aborts on range_max < range_min. Such scans are dropped.
+    published: list = []
+    logger = _Logger()
+    monkeypatch.setattr(node, "_scan_range_min", 0.2)
+    monkeypatch.setattr(node._scan_publisher, "publish", published.append)
+    monkeypatch.setattr(node, "get_logger", lambda: logger)
+    bad = _scan(0.0)
+    bad.range_max = range_max
+    node._on_scan(bad)
+    node._on_scan(_scan(0.02))
+    assert len(published) == 1
+    assert published[0].range_min == pytest.approx(0.2)
+    assert len(logger.warnings) == 1
