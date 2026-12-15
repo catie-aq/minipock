@@ -105,7 +105,9 @@ def _lifecycle_manager(
     )
 
 
-def slam_actions(namespaces: list[str], *, use_sim_time: bool) -> list[Action]:
+def slam_actions(
+    namespaces: list[str], *, use_sim_time: bool, accumulated_scans: int = 1
+) -> list[Action]:
     """Return the Cartographer actions mapping with the only robot of the fleet.
 
     Cartographer replaces the map server and the AMCLs: it publishes the map it builds on
@@ -115,6 +117,8 @@ def slam_actions(namespaces: list[str], *, use_sim_time: bool) -> list[Action]:
     Args:
         namespaces: Namespace of each robot of the fleet.
         use_sim_time: Whether the nodes use the simulation clock.
+        accumulated_scans: Scans Cartographer gathers before each scan matching (1 for a full
+            turn per scan; 4 for the 94 degree sectors of the real LD19).
 
     Returns:
         The launch actions.
@@ -137,13 +141,19 @@ def slam_actions(namespaces: list[str], *, use_sim_time: bool) -> list[Action]:
                 "use_sim_time": "true" if use_sim_time else "false",
                 "map_topic": MAP_TOPIC,
                 "start_rviz": "false",
+                "accumulated_scans": str(accumulated_scans),
             },
         )
     ]
 
 
 def fleet_localization(
-    robots: list[tuple[str, str]], map_yaml: str, *, use_sim_time: bool, slam: bool
+    robots: list[tuple[str, str]],
+    map_yaml: str,
+    *,
+    use_sim_time: bool,
+    slam: bool,
+    accumulated_scans: int = 1,
 ) -> list[Action]:
     """Return the localization actions of the fleet: `slam_actions` or `localization_actions`.
 
@@ -152,10 +162,15 @@ def fleet_localization(
         map_yaml: Path of the map YAML file, unused with `slam`.
         use_sim_time: Whether the nodes use the simulation clock.
         slam: Map with Cartographer instead of localizing on `map_yaml`.
+        accumulated_scans: See `slam_actions`.
 
     Returns:
         The launch actions.
     """
     if slam:
-        return slam_actions([namespace for namespace, _ in robots], use_sim_time=use_sim_time)
+        return slam_actions(
+            [namespace for namespace, _ in robots],
+            use_sim_time=use_sim_time,
+            accumulated_scans=accumulated_scans,
+        )
     return localization_actions(robots, map_yaml, use_sim_time=use_sim_time)
