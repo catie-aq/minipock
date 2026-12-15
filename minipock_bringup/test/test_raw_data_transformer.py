@@ -173,7 +173,27 @@ def test_empty_scan_dropped(
     bad.range_max = 0.0
     if ranges is None:
         bad.ranges = [1.0]
+    added: list = []
+    monkeypatch.setattr(node._turns, "add", added.append)
     node._on_scan(bad)
     node._on_scan(_scan(0.02))
-    assert len(published) == 1
+    assert len(added) == 1
+    assert published == []
     assert len(logger.warnings) == 1
+
+
+def test_sectors_published_as_full_turns(
+    node: RawDataTransformer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The firmware sends quarter turns: the node publishes one 360 degree scan per turn.
+    published: list = []
+    monkeypatch.setattr(node._scan_publisher, "publish", published.append)
+    for k in range(16):
+        sector = _scan(0.02, [1.0] * 10)
+        sector.angle_increment = 2 * math.pi / 40
+        sector.angle_min = k * 10 * sector.angle_increment
+        sector.angle_max = sector.angle_min + 9 * sector.angle_increment
+        node._on_scan(sector)
+    assert len(published) == 4
+    assert all(len(scan.ranges) == 40 for scan in published)
+    assert published[0].header.frame_id == node._scan_frame
