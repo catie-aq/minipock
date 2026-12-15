@@ -429,9 +429,17 @@ def test_inflation_cost_low_in_doors(mode: str) -> None:
         assert inflation["inflation_radius"] > distance, costmap
 
 
-# Cautious profile of the real robot: the firmware keeps the last command when the commands stop.
-REAL_MAX_LINEAR_VELOCITY = 0.3
+# Top speeds of the real robots: the firmware keeps the last command when the commands stop, so a
+# lost link leaves the robot this far further per second. The differential robot runs at the
+# simulation speed (validated on the robot with Regulated Pure Pursuit), the holonomic one stays
+# at 0.3 m/s.
+REAL_MAX_LINEAR_VELOCITY = {"differential": 0.5, "holonomic": 0.3}
 REAL_MAX_ANGULAR_VELOCITY = 1.0
+RPP_PLUGIN = "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+
+
+def _is_rpp(follow_path: dict) -> bool:
+    return follow_path.get("plugin") == RPP_PLUGIN
 
 
 def test_unknown_profile_rejected() -> None:
@@ -454,39 +462,76 @@ def test_override_goes_over_the_real_profile(tmp_path: Path) -> None:
 def test_real_profile_slower_than_simulation(mode: str) -> None:
     real = _render(mode, profile=REAL_PROFILE)
     sim = _render(mode)
-    real_mppi = _params(real, "controller_server")["FollowPath"]
+    real_follow = _params(real, "controller_server")["FollowPath"]
     sim_mppi = _params(sim, "controller_server")["FollowPath"]
-    # Upper and lower bounds alike: reversing and braking bounds are compared in absolute value.
-    for key in ("vx_max", "vx_min", "vy_max", "wz_max", "ax_max", "ax_min", "ay_max", "ay_min"):
-        assert abs(real_mppi[key]) <= abs(sim_mppi[key]), key
-    assert real_mppi["vx_max"] <= REAL_MAX_LINEAR_VELOCITY
-    assert real_mppi["vy_max"] <= REAL_MAX_LINEAR_VELOCITY
-    assert -real_mppi["vx_min"] <= REAL_MAX_LINEAR_VELOCITY
-    assert real_mppi["wz_max"] <= REAL_MAX_ANGULAR_VELOCITY
+    top_speed = REAL_MAX_LINEAR_VELOCITY[mode]
+    if _is_rpp(real_follow):
+        assert real_follow["desired_linear_vel"] <= min(sim_mppi["vx_max"], top_speed)
+        assert real_follow["rotate_to_heading_angular_vel"] <= REAL_MAX_ANGULAR_VELOCITY
+        assert real_follow["allow_reversing"] is False
+    else:
+        # Upper and lower bounds alike: reversing and braking bounds compared in absolute value.
+        bounds = ("vx_max", "vx_min", "vy_max", "wz_max", "ax_max", "ax_min", "ay_max", "ay_min")
+        for key in bounds:
+            assert abs(real_follow[key]) <= abs(sim_mppi[key]), key
+        assert real_follow["vx_max"] <= top_speed
+        assert real_follow["vy_max"] <= top_speed
+        assert -real_follow["vx_min"] <= top_speed
+        assert real_follow["wz_max"] <= REAL_MAX_ANGULAR_VELOCITY
     smoother = _params(real, "velocity_smoother")
     sim_smoother = _params(sim, "velocity_smoother")
-    for key in ("max_velocity", "min_velocity", "max_accel"):
+    for key in ("max_velocity", "min_velocity", "max_accel", "max_decel"):
         for axis, (value, sim_value) in enumerate(
             zip(smoother[key], sim_smoother[key], strict=True)
         ):
             assert abs(value) <= abs(sim_value), (key, axis)
-    assert max(smoother["max_velocity"][:2]) <= REAL_MAX_LINEAR_VELOCITY
-    assert max(-v for v in smoother["min_velocity"][:2]) <= REAL_MAX_LINEAR_VELOCITY
+    assert max(smoother["max_velocity"][:2]) <= top_speed
+    assert max(-v for v in smoother["min_velocity"][:2]) <= top_speed
     assert smoother["max_velocity"][2] <= REAL_MAX_ANGULAR_VELOCITY
 
 
 @pytest.mark.parametrize("mode", MODES)
 def test_real_profile_consistent(mode: str) -> None:
-    # The checks of the simulation profile hold for the real one too.
+    # The controller, the velocity smoother and the behaviors share the same limits.
     params = _render(mode, profile=REAL_PROFILE)
-    mppi = _params(params, "controller_server")["FollowPath"]
+    follow = _params(params, "controller_server")["FollowPath"]
     smoother = _params(params, "velocity_smoother")
-    assert [mppi["vx_max"], mppi["vy_max"], mppi["wz_max"]] == smoother["max_velocity"]
-    assert mppi["vx_min"] == smoother["min_velocity"][0]
-    assert mppi["wz_max"] == _params(params, "behavior_server")["max_rotational_vel"]
-    assert mppi["ax_min"] == -mppi["ax_max"]
-    assert mppi["ay_min"] == -mppi["ay_max"]
-    assert smoother["max_accel"][0] == mppi["ax_max"]
+    max_rotational_vel = _params(params, "behavior_server")["max_rotational_vel"]
+    assert max_rotational_vel == smoother["max_velocity"][2]
+    if _is_rpp(follow):
+        assert follow["desired_linear_vel"] == smoother["max_velocity"][0]
+        assert follow["rotate_to_heading_angular_vel"] <= smoother["max_velocity"][2]
+        assert follow["max_angular_accel"] <= smoother["max_accel"][2]
+        return
+    assert [follow["vx_max"], follow["vy_max"], follow["wz_max"]] == smoother["max_velocity"]
+    assert follow["vx_min"] == smoother["min_velocity"][0]
+    assert follow["wz_max"] == max_rotational_vel
+    assert follow["ax_min"] == -follow["ax_max"]
+    assert follow["ay_min"] == -follow["ay_max"]
+    assert smoother["max_accel"][0] == follow["ax_max"]
+
+
+# The real differential robot needs about 0.6 s to reverse its rotation (firmware angular
+# acceleration pi rad/s2). With a 0.25 m lookahead, RPP steering saturated at +-1 rad/s and the
+# robot zigzagged around the plan; MPPI never commanded more than 0.10 m/s on that robot.
+RPP_MIN_LOOKAHEAD = 0.5
+
+
+def test_real_differential_uses_regulated_pure_pursuit() -> None:
+    follow = _params(_render("differential", profile=REAL_PROFILE), "controller_server")[
+        "FollowPath"
+    ]
+    assert _is_rpp(follow)
+    assert follow["min_lookahead_dist"] >= RPP_MIN_LOOKAHEAD
+    assert follow["min_lookahead_dist"] <= follow["lookahead_dist"] <= follow["max_lookahead_dist"]
+    # In-place rotations only for large heading errors: each one overshot by 25 to 40 degrees.
+    assert follow["rotate_to_heading_min_angle"] > math.pi / 4
+    assert follow["use_collision_detection"] is True
+    # The holonomic robot keeps MPPI: RPP never commands a lateral velocity.
+    holonomic = _params(_render("holonomic", profile=REAL_PROFILE), "controller_server")
+    assert not _is_rpp(holonomic["FollowPath"])
+    # The simulation keeps MPPI for both robots.
+    assert not _is_rpp(_params(_render("differential"), "controller_server")["FollowPath"])
 
 
 # Stopping distance at the top speed: reaction time (scan period 0.1 s, local costmap update
