@@ -207,11 +207,34 @@ def test_amcl_localization_settings(mode: str) -> None:
     assert checker["xy_goal_tolerance"] > AMCL_POSITION_ERROR
 
 
-def test_real_collision_monitor_without_base_shift_correction() -> None:
-    # The late firmware odometry made the collision_monitor scan source invalid.
+def test_real_collision_monitor_with_base_shift_correction() -> None:
+    # Stops the robot when the odometry stalls: the TF lookup of the scan shift then fails.
+    for mode in ("differential", "holonomic"):
+        params = _render(mode, profile=REAL_PROFILE)
+        assert _params(params, "collision_monitor")["base_shift_correction"] is True
+
+
+# 2 cm of margin on each side of the real robot: its pose on the Cartographer map and the
+# odometry err by a few cm, and MPPI drove the 0.17 m simulation radius along the walls.
+REAL_ROBOT_RADIUS = 0.20
+
+
+def test_real_holonomic_costmaps_keep_a_margin() -> None:
     params = _render("holonomic", profile=REAL_PROFILE)
-    assert _params(params, "collision_monitor")["base_shift_correction"] is False
-    assert _params(_render("holonomic"), "collision_monitor")["base_shift_correction"] is True
+    for costmap in ("local_costmap", "global_costmap"):
+        node = _params(params, costmap, costmap)
+        assert node["robot_radius"] == REAL_ROBOT_RADIUS
+        inflation = node["inflation_layer"]
+        clearance = NARROWEST_DOOR / 2.0 - node["robot_radius"]
+        assert 252.0 * math.exp(-inflation["cost_scaling_factor"] * clearance) < 100.0, costmap
+
+
+def test_real_collision_monitor_looks_as_far_as_simulation() -> None:
+    # 2 s ahead slowed the robot near every wall of the office (0.6 m at 0.3 m/s).
+    real = _params(_render("holonomic", profile=REAL_PROFILE), "collision_monitor")
+    sim = _params(_render("holonomic"), "collision_monitor")
+    key = "time_before_collision"
+    assert real["FootprintApproach"][key] == sim["FootprintApproach"][key]
 
 
 def test_real_holonomic_goal_tolerance_tighter_than_simulation() -> None:
