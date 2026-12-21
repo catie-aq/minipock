@@ -230,7 +230,7 @@ local_costmap:
       height: 4
       resolution: 0.05
       robot_radius: 0.17
-      plugins: ["obstacle_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "fleet_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
@@ -245,6 +245,33 @@ local_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 2.5
           obstacle_min_range: 0.0
+      # Footprints of the other robots (minipock_bringup fleet_footprints): the LiDAR sees only
+      # their LD19 housing, the chassis is under the scan plane. Own layer, so that its clearing
+      # rays (a full turn, raytrace only) never clear what the scan marked. Marks within 20 m, rays
+      # of 21.5 m: a disc marked at the previous update is cleared at the next one, the robot
+      # having moved 1.06 m at most in between (holonomic, global costmap at 1 Hz).
+      fleet_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: footprints clearing
+        footprints:
+          topic: /<robot_namespace>/fleet_footprints
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0
+          max_obstacle_height: 1.0
+          obstacle_max_range: 20.0
+          obstacle_min_range: 0.0
+        clearing:
+          topic: /<robot_namespace>/fleet_clearing
+          data_type: "LaserScan"
+          marking: false
+          clearing: true
+          min_obstacle_height: -1.0
+          max_obstacle_height: 1.0
+          raytrace_max_range: 21.5
+          raytrace_min_range: 0.0
       # Steep decay: about 60 at the centre of a 0.65 to 0.70 m door, against 150 with a
       # factor of 3, which kept MPPI at a standstill 0.3 m before such doors. Wider radius so the
       # cost still falls smoothly to zero (8 at 0.6 m).
@@ -265,7 +292,7 @@ global_costmap:
       robot_radius: 0.17
       resolution: 0.05
       track_unknown_space: true
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "fleet_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
@@ -284,6 +311,33 @@ global_costmap:
           raytrace_min_range: 0.0
           obstacle_max_range: 2.5
           obstacle_min_range: 0.0
+      # Footprints of the other robots (minipock_bringup fleet_footprints): the LiDAR sees only
+      # their LD19 housing, the chassis is under the scan plane. Own layer, so that its clearing
+      # rays (a full turn, raytrace only) never clear what the scan marked. Marks within 20 m, rays
+      # of 21.5 m: a disc marked at the previous update is cleared at the next one, the robot
+      # having moved 1.06 m at most in between (holonomic, global costmap at 1 Hz).
+      fleet_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: footprints clearing
+        footprints:
+          topic: /<robot_namespace>/fleet_footprints
+          data_type: "PointCloud2"
+          marking: true
+          clearing: false
+          min_obstacle_height: -1.0
+          max_obstacle_height: 1.0
+          obstacle_max_range: 20.0
+          obstacle_min_range: 0.0
+        clearing:
+          topic: /<robot_namespace>/fleet_clearing
+          data_type: "LaserScan"
+          marking: false
+          clearing: true
+          min_obstacle_height: -1.0
+          max_obstacle_height: 1.0
+          raytrace_max_range: 21.5
+          raytrace_min_range: 0.0
       # Steep decay: about 60 at the centre of a 0.65 to 0.70 m door, against 150 with a
       # factor of 3, which kept MPPI at a standstill 0.3 m before such doors. Wider radius so the
       # cost still falls smoothly to zero (8 at 0.6 m).

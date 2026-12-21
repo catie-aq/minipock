@@ -10,7 +10,12 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
 from minipock_bringup.config import load_config, resolve_config_path
-from minipock_bringup.launch_args import include, pick, robot_launch_arguments
+from minipock_bringup.launch_args import (
+    fleet_footprints_node,
+    include,
+    pick,
+    robot_launch_arguments,
+)
 from minipock_bringup.localization import fleet_localization
 from minipock_bringup.nav2_params import REAL_PROFILE
 
@@ -39,12 +44,14 @@ def _fleet(context: LaunchContext) -> list[Action]:
             slam=_is_true(LaunchConfiguration("slam").perform(context)),
         )
     )
+    fleet = [args["namespace"] for args in robots]
     actions += [
         GroupAction(
             [
                 include("minipock_description", "description.launch.py", pick(args, "mode")),
                 include("minipock_bringup", "robot.launch.py", pick(args)),
                 include("minipock_navigation2", "robot.launch.py", pick(args, "params_file")),
+                fleet_footprints_node(args["namespace"], fleet, use_sim_time=USE_SIM_TIME),
             ],
             scoped=True,
         )

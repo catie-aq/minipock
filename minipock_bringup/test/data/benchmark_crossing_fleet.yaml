@@ -1,0 +1,13 @@
+# Fleet of the crossing benchmark (nav_benchmark with benchmark_crossing_goals.yaml): one robot of
+# each kinematics in the empty room, facing each other 5 m apart on the same line.
+namespace: minipock_
+map: "empty_room_map"
+world: "empty_room_world"
+rviz: "fleet"
+fleet:
+  "0":
+    mode: holonomic
+    position: [2.5, -5.0, 0.0]
+  "1":
+    mode: differential
+    position: [7.5, -5.0, 3.1416]

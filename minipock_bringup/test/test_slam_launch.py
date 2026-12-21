@@ -178,3 +178,18 @@ def test_sim_launch_never_applies_the_real_profile(config: str, tmp_path: Path) 
         amcl = robot["amcl"]["ros__parameters"]
         assert amcl["laser_model_type"] == "likelihood_field_prob"
         assert amcl["update_min_d"] == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("launch", ["sim", "real"])
+def test_each_robot_publishes_the_footprints_of_the_others(launch: str) -> None:
+    actions = _fleet_actions(launch, str(DATA / "two_robots.yaml"), slam="false")
+    nodes = [
+        action
+        for action in actions
+        if isinstance(action, Node) and action.node_executable == "fleet_footprints"
+    ]
+    context = LaunchContext()
+    for node in nodes:
+        node._perform_substitutions(context)
+    namespaces = sorted(node.expanded_node_namespace for node in nodes)
+    assert namespaces == ["/minipock_0", "/minipock_1"]
