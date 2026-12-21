@@ -11,6 +11,13 @@ from launch import LaunchContext, LaunchDescriptionEntity
 from launch.utilities import perform_substitutions
 from launch_ros.actions import Node
 
+from minipock_bringup.fleet_footprints import (
+    CLEARING_TOPIC,
+    CLOUD_HEIGHT,
+    DEFAULT_CLEARING_RANGE,
+    FOOTPRINTS_TOPIC,
+)
+from minipock_bringup.launch_args import fleet_footprints_node
 from minipock_bringup.localization import localization_actions
 from minipock_bringup.nav2_params import REAL_PROFILE, merge_params, render_params_file
 from minipock_bringup.nav_benchmark import ROBOT_RADIUS
@@ -575,3 +582,48 @@ def _assert_horizon_within_local_costmap(params: dict) -> None:
 @pytest.mark.parametrize("profile", ["", REAL_PROFILE])
 def test_mppi_horizon_within_local_costmap(mode: str, profile: str) -> None:
     _assert_horizon_within_local_costmap(_render(mode, profile=profile))
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("profile", ["", REAL_PROFILE])
+@pytest.mark.parametrize("costmap", ["local_costmap", "global_costmap"])
+def test_costmaps_see_the_other_robots(mode: str, profile: str, costmap: str) -> None:
+    rendered = _render(mode, profile=profile)
+    params = _params(rendered, costmap, costmap)
+    plugins = params["plugins"]
+    # Before the inflation layer, which inflates only the layers above it.
+    assert plugins.index("fleet_layer") < plugins.index("inflation_layer")
+    layer = params["fleet_layer"]
+    assert layer["plugin"] == "nav2_costmap_2d::ObstacleLayer"
+    assert layer["observation_sources"].split() == ["footprints", "clearing"]
+    footprints, clearing = layer["footprints"], layer["clearing"]
+    assert footprints["topic"] == f"/minipock_0/{FOOTPRINTS_TOPIC}"
+    assert footprints["data_type"] == "PointCloud2"
+    assert (footprints["marking"], footprints["clearing"]) == (True, False)
+    assert clearing["topic"] == f"/minipock_0/{CLEARING_TOPIC}"
+    assert clearing["data_type"] == "LaserScan"
+    assert (clearing["marking"], clearing["clearing"]) == (False, True)
+    # The points are clear of the height limits of the source and of the layer itself (0 to 2 m by
+    # default): at height 0, the holonomic robot, 1e-6 m under the map, dropped every disc.
+    for limits in (footprints, layer):
+        assert limits.get("min_obstacle_height", 0.0) + 0.05 <= CLOUD_HEIGHT
+        assert limits.get("max_obstacle_height", 2.0) - 0.05 >= CLOUD_HEIGHT
+    # A disc marked at one update is cleared at the next: the rays reach past the marking range
+    # by the distance the robot drives between two updates, and the node's rays are long enough.
+    vx, vy, _ = _params(rendered, "velocity_smoother")["max_velocity"]
+    driven = math.hypot(vx, vy) / params["update_frequency"]
+    assert clearing["raytrace_max_range"] >= footprints["obstacle_max_range"] + driven
+    assert clearing["raytrace_max_range"] <= DEFAULT_CLEARING_RANGE
+
+
+def test_fleet_footprints_node() -> None:
+    context = LaunchContext()
+    fleet = ["minipock_0", "minipock_1"]
+    (node,) = _expand([fleet_footprints_node("minipock_1", fleet, use_sim_time=True)], context)
+    assert node.node_package == "minipock_bringup"
+    assert node.node_executable == "fleet_footprints"
+    assert node.node_name == "/minipock_1/fleet_footprints"
+    params = _dict_parameters(node, context)
+    assert params["robot_namespace"] == "minipock_1"
+    assert list(params["fleet"]) == fleet
+    assert params["use_sim_time"] is True

@@ -1,9 +1,9 @@
 """Integration test: two simulated robots localize on the shared map and each reach a Nav2 goal.
 
 Starts `sim.launch.py` headless with `test/data/two_robots.yaml` (office world, one holonomic and
-one differential robot) and checks topics, TF tree, the single map server and one navigation goal
-per robot. Waits are counted in simulated time (`/clock`): the test holds in software rendering,
-slower than real time, as well as with a GPU.
+one differential robot) and checks topics, TF tree, the single map server, the other robot in the
+costmaps of each robot and one navigation goal per robot. Waits are counted in simulated time
+(`/clock`): the test holds in software rendering, slower than real time, as well as with a GPU.
 
 Run it alone, it takes minutes: `colcon test --packages-select minipock_bringup
 --pytest-args -m integration`; unit test runs exclude it with `-m "not integration"`.
@@ -62,11 +62,17 @@ GOALS = {
 # tolerance (0.15 m) plus margin for the AMCL estimate moving after the last control cycle.
 GOAL_REACHED_TOLERANCE = 0.25
 
+# Cells checked around the other robot: inside its 0.17 m footprint, minus one cell for the
+# localization error. The LiDAR alone marks a few cells there, those of the LD19 housing.
+FOOTPRINT_CORE = 0.12
+LETHAL = 100
+
 # Simulated-time limits.
 TOPICS_TIMEOUT = 120.0
 TF_TIMEOUT = 180.0
 NAV2_ACTIVE_TIMEOUT = 180.0
 GOAL_TIMEOUT = 300.0
+COSTMAP_TIMEOUT = 20.0
 # Wall-clock guard, as a multiple of a simulated limit, in case `/clock` stops: software
 # rendering runs well below real time, but not twenty times below.
 WALL_FACTOR = 20.0
@@ -252,14 +258,55 @@ class TestSimNav2(unittest.TestCase):
         ]
         assert map_servers == [("/", "map_server")], f"map servers: {map_servers}"
 
-    def test_4_reach_goal(self) -> None:
+    def _lethal_share(self, costmap: OccupancyGrid, robot: str) -> float:
+        """Return the share of lethal cells of `costmap` within `FOOTPRINT_CORE` of `robot`."""
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                costmap.header.frame_id, f"{robot}/base_footprint", Time()
+            )
+        except Exception:  # noqa: BLE001 - any TF failure means no pose yet
+            return 0.0
+        info = costmap.info
+        x = transform.transform.translation.x - info.origin.position.x
+        y = transform.transform.translation.y - info.origin.position.y
+        cells = [
+            costmap.data[row * info.width + column]
+            for row in range(info.height)
+            for column in range(info.width)
+            if math.dist(((column + 0.5) * info.resolution, (row + 0.5) * info.resolution), (x, y))
+            < FOOTPRINT_CORE
+        ]
+        return sum(cost == LETHAL for cost in cells) / len(cells) if cells else 0.0
+
+    def test_4_robots_in_each_others_costmaps(self) -> None:
         for robot in ROBOTS:
             for manager in ("lifecycle_manager_localization", "lifecycle_manager_navigation"):
                 name = f"/{robot}/{manager}"
                 assert self._wait_for(
                     lambda name=name: self._is_active(name), NAV2_ACTIVE_TIMEOUT
                 ), f"{name} not active within {NAV2_ACTIVE_TIMEOUT} s"
+        for robot, other in (ROBOTS, ROBOTS[::-1]):
+            for costmap in ("local_costmap", "global_costmap"):
+                name = f"/{robot}/{costmap}/costmap"
+                shares: list[float] = []
+                subscription = self.node.create_subscription(
+                    OccupancyGrid,
+                    name,
+                    lambda msg, other=other, shares=shares: shares.append(
+                        self._lethal_share(msg, other)
+                    ),
+                    1,
+                )
+                # Several updates in a row: a disc marked now and then does not protect anyone.
+                try:
+                    assert self._wait_for(
+                        lambda shares=shares: len(shares) >= 3 and min(shares[-3:]) > 0.9,
+                        COSTMAP_TIMEOUT,
+                    ), f"{other} not marked in {name}: lethal share of its footprint {shares}"
+                finally:
+                    self.node.destroy_subscription(subscription)
 
+    def test_5_reach_goal(self) -> None:
         clients = {}
         goal_futures = {}
         for robot, (x, y, yaw) in GOALS.items():

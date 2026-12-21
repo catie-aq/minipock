@@ -1,0 +1,15 @@
+# Goals of nav_benchmark in empty_room_world (map empty_room_map), fleet
+# benchmark_crossing_fleet.yaml. The two robots swap their places head-on, then swap back: each
+# plan goes straight through the other robot, which only the footprints published in the costmaps
+# show in full (the LiDAR sees the LD19 housing of the other robot, not its chassis).
+# Wall faces on empty_room_map: x = 1.1 and 9.15, y = -2.92 (top) and -7.12 (bottom).
+minipock_0:  # holonomic
+  start: [2.5, -5.0, 0.0]
+  goals:
+    - {name: swap, pose: [7.5, -5.0, 0.0]}
+    - {name: swap_back, pose: [2.5, -5.0, 3.1416]}
+minipock_1:  # differential
+  start: [7.5, -5.0, 3.1416]
+  goals:
+    - {name: swap, pose: [2.5, -5.0, 3.1416]}
+    - {name: swap_back, pose: [7.5, -5.0, 0.0]}

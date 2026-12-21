@@ -5,6 +5,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch_ros.actions import Node
 
 from minipock_bringup.config import FleetConfig, Robot
 from minipock_bringup.nav2_params import render_params_file
@@ -91,4 +92,25 @@ def include(package: str, launch_file: str, arguments: dict[str, str]) -> Includ
     path = Path(get_package_share_directory(package)) / "launch" / launch_file
     return IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(path)), launch_arguments=arguments.items()
+    )
+
+
+def fleet_footprints_node(namespace: str, fleet: list[str], *, use_sim_time: bool) -> Node:
+    """Return the node publishing the footprints of the other robots for the costmaps of one robot.
+
+    Args:
+        namespace: Namespace of the robot.
+        fleet: Namespaces of every robot of the fleet, the robot included.
+        use_sim_time: Whether the node uses the simulation clock.
+
+    Returns:
+        The `fleet_footprints` node of `minipock_bringup`, in the robot namespace.
+    """
+    return Node(
+        package="minipock_bringup",
+        executable="fleet_footprints",
+        name="fleet_footprints",
+        namespace=namespace,
+        output="screen",
+        parameters=[{"robot_namespace": namespace, "fleet": fleet, "use_sim_time": use_sim_time}],
     )
