@@ -3,12 +3,16 @@
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import IncludeLaunchDescription
+from launch.actions import IncludeLaunchDescription, SetEnvironmentVariable
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import EnvironmentVariable
 from launch_ros.actions import Node
 
 from minipock_bringup.config import FleetConfig, Robot
 from minipock_bringup.nav2_params import render_params_file
+
+# Read by Fast DDS 2.x (Jazzy) when a participant is created.
+FASTDDS_PROFILE_VARIABLE = "FASTRTPS_DEFAULT_PROFILES_FILE"
 
 # Each simulated robot hides its own LD19 mesh from its LiDAR with one Gazebo visibility bit
 # (see `minipock_description/urdf/sensors.xacro`): 18 bits are free.
@@ -113,4 +117,20 @@ def fleet_footprints_node(namespace: str, fleet: list[str], *, use_sim_time: boo
         namespace=namespace,
         output="screen",
         parameters=[{"robot_namespace": namespace, "fleet": fleet, "use_sim_time": use_sim_time}],
+    )
+
+
+def fastdds_profile() -> SetEnvironmentVariable:
+    """Return the action giving `config/fastdds.xml` to every node started after it.
+
+    The profile keeps the Nav2 containers from freezing under CPU load (reason in the file). A
+    profile already set in the environment is kept.
+
+    Returns:
+        The action setting `FASTDDS_PROFILE_VARIABLE`.
+    """
+    path = Path(get_package_share_directory("minipock_bringup")) / "config" / "fastdds.xml"
+    return SetEnvironmentVariable(
+        FASTDDS_PROFILE_VARIABLE,
+        EnvironmentVariable(FASTDDS_PROFILE_VARIABLE, default_value=str(path)),
     )

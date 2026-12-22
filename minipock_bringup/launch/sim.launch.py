@@ -11,6 +11,7 @@ from launch_ros.actions import Node, SetParameter
 
 from minipock_bringup.config import load_config, resolve_config_path
 from minipock_bringup.launch_args import (
+    fastdds_profile,
     fleet_footprints_node,
     include,
     pick,
@@ -100,6 +101,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "headless", default_value="false", description="Run the Gazebo server only"
             ),
+            fastdds_profile(),
             SetParameter(name="use_sim_time", value=USE_SIM_TIME),
             OpaqueFunction(function=_fleet),
         ]
