@@ -14,7 +14,7 @@ dans le sous-module `minipock_msgs`.
 | `minipock` | Métapaquet pur (aucun fichier installé) |
 | `minipock_description` | URDF/xacro des deux cinématiques |
 | `minipock_gz` | Mondes Gazebo, lancement de la sim, ponts ROS-Gazebo |
-| `minipock_bringup` | Launchs d'entrée `sim.launch.py` et `real.launch.py`, fichiers de flotte (`config/minipocks.yaml` par défaut en sim, `config/minipocks_real.yaml` pour le robot réel), chargement et validation de la config, rendu des paramètres Nav2 et localisation de la flotte ; robot réel : agent micro-ROS, mise en forme odométrie et scan (`raw_data_transformer`) |
+| `minipock_bringup` | Launchs d'entrée `sim.launch.py` et `real.launch.py`, fichiers de flotte (`config/minipocks.yaml` par défaut en sim, `config/minipocks_real.yaml` pour le robot réel), chargement et validation de la config, rendu des paramètres Nav2, localisation de la flotte et empreintes des autres robots pour les costmaps (`fleet_footprints`) ; robot réel : agent micro-ROS, mise en forme odométrie et scan (`raw_data_transformer`) |
 | `minipock_navigation/*` | Nav2 (`minipock_navigation2`), Cartographer, téléopération |
 | `minipock_fleet_adapter` | Adaptateur Open-RMF (chantier séparé, ne pas toucher hors de ce chantier) |
 | `minipock_firmware_updater` | Mise à jour du firmware par ROS ; logique sans ROS ni réseau (versions, découpage en blocs, CRC-8 du firmware) dans `firmware.py`, testée par `test/test_firmware.py` |
@@ -103,6 +103,14 @@ ros2 launch minipock_bringup real.launch.py [config:=<fichier>] [rviz:=true] [sl
   `minipock_gz/launch/robot.launch.py` (sim) ou
   `minipock_bringup/launch/robot.launch.py` (réel), puis
   `minipock_navigation2/launch/robot.launch.py`.
+- Fast DDS : les deux launchs donnent à tous les nœuds le profil
+  `minipock_bringup/config/fastdds.xml` (`launch_args.fastdds_profile`, variable
+  `FASTRTPS_DEFAULT_PROFILES_FILE`, gardée si elle est déjà posée). Il rend
+  dynamique le nombre de tampons d'envoi : fixe par défaut, il provoque un
+  interblocage dans les conteneurs Nav2 sous charge CPU, et le robot garde sa
+  dernière consigne (mesures dans
+  `docs/superpowers/specs/2026-11-25-nav2-tuning.md`, « Gel de Nav2 »). Un
+  lancement hors de ces deux launchs doit poser la variable lui-même.
 - `use_sim_time` n'est pas dans le fichier de flotte : le launch d'entrée le
   fixe (`true` en sim, `false` en réel) par `SetParameter` pour tous les nœuds,
   et le passe aussi aux launchs par robot.
@@ -314,6 +322,34 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
   -p goals_file:=<src>/minipock_bringup/test/data/benchmark_goals.yaml -p repeat:=3
 ```
 
+- Empreintes des autres robots : le LiDAR d'un robot ne voit d'un autre
+  MiniPock que le boîtier du LD19 (environ 8 cm), le châssis étant sous le
+  plan du scan. Chaque robot lance `fleet_footprints` (`minipock_bringup`,
+  ajouté par `sim.launch.py` et `real.launch.py` avec la liste des namespaces
+  de la flotte, `launch_args.fleet_footprints_node`). Le nœud lit sur le `/tf`
+  global la pose (`map`) de chaque autre robot et publie à 10 Hz, dans le
+  repère `<ns>/base_footprint` : `<ns>/fleet_footprints` (`PointCloud2`,
+  disques pleins de 0,25 m de rayon, 0,17 m plus 0,08 m de marge, à la position
+  de chaque autre robot et le long de son trajet sur 1 s, paramètre
+  `lookahead`) et `<ns>/fleet_clearing` (`LaserScan`, un tour complet de 3600
+  rayons de 22 m). Le trajet prolonge la vitesse lue sur l'odométrie (TF
+  `<ns>/odom -> <ns>/base_footprint`, écart sur 0,2 s) et s'arrête à 0,5 m du
+  robot qui évite, sinon MPPI n'a plus de trajectoire libre. Quand ce trajet
+  bouche un passage, le plan global échoue une fois (une recovery) et le robot
+  attend que l'autre passe. Les points sont à 0,1 m de hauteur
+  (`CLOUD_HEIGHT`) et non à 0 : `ObstacleLayer` jette les points sous
+  `min_obstacle_height` (0 par défaut), et la pose de l'holonome est environ
+  1 µm sous la carte. La couche `fleet_layer` des deux costmaps (`ObstacleLayer`, avant
+  l'inflation) marque les disques jusqu'à 20 m et efface par ces rayons
+  (21,5 m, raytrace seul) : couche à part, pour que ses rayons n'effacent pas
+  ce que le scan a marqué. Un disque marqué à une mise à jour est effacé à la
+  suivante, le robot ayant parcouru moins de 1,5 m entre les deux
+  (`test_costmaps_see_the_other_robots`). Un robot dont la pose a plus de 1 s
+  d'écart avec celle du robot est ignoré, avec un avertissement dans les logs.
+  Banc de croisement :
+  `benchmark_crossing_goals.yaml` et `benchmark_crossing_fleet.yaml` (salle
+  vide, les deux robots échangent leurs places face à face, puis reviennent).
+  Mesures dans `docs/superpowers/specs/2026-11-25-nav2-tuning.md`.
 - `docking_server` (géré par `navigation_launch.py`) a un plugin
   `SimpleNonChargingDock` et aucun dock : il s'active sans servir.
 - `minipock_navigation2/rviz/fleet.rviz` montre `minipock_0` et `minipock_1`
@@ -429,7 +465,10 @@ ros2 run minipock_bringup nav_benchmark --ros-args -p use_sim_time:=true \
 - Réglé ou constaté en simulation seulement, à reprendre sur le robot réel :
   `alpha4` de l'AMCL (voir « Navigation ») ; le pic de
   vitesse angulaire de l'`OdometryPublisher` de gz-sim 8.11, à corriger à la
-  source (gz-sim), d'ici là velocity smoother en boucle ouverte.
+  source (gz-sim), d'ici là velocity smoother en boucle ouverte ; les
+  empreintes des autres robots dans les costmaps (`fleet_footprints`, voir
+  « Navigation ») : la marge de 0,08 m couvre l'erreur de localisation des
+  deux robots, plus grande en réel. Le collision monitor ne les voit pas.
 
 ## Tests
 
@@ -445,7 +484,8 @@ colcon test --merge-install --packages-skip minipock_fleet_adapter --pytest-args
   `integration`, `launch_testing`) : lance `sim.launch.py` sans interface avec
   `minipock_bringup/test/data/two_robots.yaml` (monde `office`, `minipock_0`
   holonome, `minipock_1` différentiel), vérifie `scan` et `odom`, l'arbre TF
-  (`map -> <ns>/odom` publié par chaque AMCL), le `map_server` unique, puis
+  (`map -> <ns>/odom` publié par chaque AMCL), le `map_server` unique,
+  l'empreinte de l'autre robot dans les deux costmaps de chacun, puis
   envoie en parallèle un but `NavigateToPose` par robot (constantes `GOALS`,
   choisies sur `office.pgm`), attendu `SUCCEEDED` sous 300 s simulées. Les
   attentes comptent en temps simulé (`/clock`), avec un garde-fou en temps
