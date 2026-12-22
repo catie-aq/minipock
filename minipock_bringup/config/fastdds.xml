@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Fast DDS profile of the fleet, set by sim.launch.py and real.launch.py for every node.
+
+  By default the pool of send buffers of a participant has a fixed size. In a Nav2 container,
+  threads that publish hold a buffer while they wait for the lock of a reader, and the event thread
+  holds that lock while it waits for a buffer: the container freezes for good and the robot keeps
+  its last command. Seen with Fast DDS 2.14.6 (Jazzy) when the CPU is loaded. A dynamic pool
+  allocates one more buffer instead of waiting.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <participant profile_name="minipock" is_default_profile="true">
+    <rtps>
+      <allocation>
+        <send_buffers>
+          <preallocated_number>32</preallocated_number>
+          <dynamic>true</dynamic>
+        </send_buffers>
+      </allocation>
+    </rtps>
+  </participant>
+</profiles>

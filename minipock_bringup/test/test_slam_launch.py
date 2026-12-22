@@ -1,17 +1,21 @@
 """Construction of the entry launches (no process started): `slam:=true`, Nav2 profiles."""
 
 import importlib.util
+import os
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 import pytest
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import Action, LaunchContext
-from launch.actions import GroupAction, IncludeLaunchDescription
+from launch.actions import GroupAction, IncludeLaunchDescription, SetEnvironmentVariable
 from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
 from launch_ros.actions import Node
 
+from minipock_bringup.launch_args import FASTDDS_PROFILE_VARIABLE
 from minipock_bringup.localization import MAP_TOPIC, slam_actions
 
 DATA = Path(__file__).parent / "data"
@@ -193,3 +197,34 @@ def test_each_robot_publishes_the_footprints_of_the_others(launch: str) -> None:
         node._perform_substitutions(context)
     namespaces = sorted(node.expanded_node_namespace for node in nodes)
     assert namespaces == ["/minipock_0", "/minipock_1"]
+
+
+def _fastdds_profile(launch: str, user_profile: str | None = None) -> str:
+    """Return the Fast DDS profile the nodes of `launch` get, set before the first of them."""
+    # The environment of a launch context is that of the process: restore it.
+    with patch.dict(os.environ):
+        os.environ.pop(FASTDDS_PROFILE_VARIABLE, None)
+        if user_profile is not None:
+            os.environ[FASTDDS_PROFILE_VARIABLE] = user_profile
+        for entity in _launch_module(launch).generate_launch_description().entities:
+            assert not isinstance(entity, Node), "a node starts before the profile is set"
+            if isinstance(entity, SetEnvironmentVariable):
+                entity.execute(LaunchContext())
+                break
+        return os.environ[FASTDDS_PROFILE_VARIABLE]
+
+
+@pytest.mark.parametrize("launch", ["sim", "real"])
+def test_nodes_get_a_dynamic_pool_of_send_buffers(launch: str) -> None:
+    # With the default fixed pool, the Nav2 containers froze for good under CPU load.
+    root = ET.parse(_fastdds_profile(launch)).getroot()  # noqa: S314 - own file
+    ns = {"dds": "http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles"}
+    participant = root.find("dds:participant", ns)
+    assert participant is not None
+    assert participant.get("is_default_profile") == "true"
+    assert participant.findtext(".//dds:send_buffers/dds:dynamic", namespaces=ns) == "true"
+
+
+@pytest.mark.parametrize("launch", ["sim", "real"])
+def test_a_fastdds_profile_of_the_user_is_kept(launch: str) -> None:
+    assert _fastdds_profile(launch, "/etc/mine.xml") == "/etc/mine.xml"

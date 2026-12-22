@@ -11,6 +11,7 @@ from launch_ros.actions import Node, SetParameter
 
 from minipock_bringup.config import load_config, resolve_config_path
 from minipock_bringup.launch_args import (
+    fastdds_profile,
     fleet_footprints_node,
     include,
     pick,
@@ -95,6 +96,7 @@ def generate_launch_description() -> LaunchDescription:
                 description="Map with Cartographer (one robot) instead of the map server and AMCL",
             ),
             DeclareLaunchArgument("rviz", default_value="false", description="Start RViz"),
+            fastdds_profile(),
             SetParameter(name="use_sim_time", value=USE_SIM_TIME),
             Node(
                 package="micro_ros_agent",
