@@ -1,0 +1,21 @@
+name: pipeline
+
+# pre-commit, lint of the ROS packages, build and unit tests.
+# See https://github.com/catie-aq/workflows (pipeline-ros-ci).
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ros:
+    uses: catie-aq/workflows/.github/workflows/pipeline-ros-ci.yml@v1
+    with:
+      # The pipeline does not check out the submodules: minipock_msgs comes
+      # from this file, at the revision of the submodule (pre-commit hook).
+      repos-file: deps.repos
+    secrets:
+      CI_ROS_RO: ${{ secrets.CI_ROS_RO }}

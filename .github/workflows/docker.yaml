@@ -1,4 +1,4 @@
-name: "Docker Lint and Publish"
+name: "Docker Publish"
 
 on:
   push:
@@ -12,13 +12,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  docker-test:
-    uses: catie-aq/generic_workflows/.github/workflows/docker-test.yaml@main
-    with:
-      dockerfile: .devcontainer/Dockerfile
-      ignore: DL3008, DL3015, SC1091
   docker-base:
-    needs: docker-test
     uses: catie-aq/generic_workflows/.github/workflows/docker-ghcr.yml@main
     with:
       Dockerfile: .
@@ -27,7 +21,6 @@ jobs:
     secrets:
       PAT: ${{ secrets.PAT }}
   docker-simulation:
-    needs: docker-test
     uses: catie-aq/generic_workflows/.github/workflows/docker-ghcr.yml@main
     with:
       Dockerfile: .
@@ -36,7 +29,6 @@ jobs:
     secrets:
       PAT: ${{ secrets.PAT }}
   docker-real:
-    needs: docker-test
     uses: catie-aq/generic_workflows/.github/workflows/docker-ghcr.yml@main
     with:
       Dockerfile: .

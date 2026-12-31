@@ -25,3 +25,18 @@ repos:
     rev: v0.11.0.1
     hooks:
       - id: shellcheck
+
+  # Rules and threshold in .hadolint.yaml.
+  - repo: https://github.com/AleksaC/hadolint-py
+    rev: v2.19.0
+    hooks:
+      - id: hadolint
+
+  - repo: local
+    hooks:
+      - id: same-msgs-revision
+        name: same revision of minipock_msgs in deps.repos and the submodule
+        language: system
+        entry: bash -c 'grep -qF "$(git rev-parse :minipock_msgs)" deps.repos'
+        always_run: true
+        pass_filenames: false
