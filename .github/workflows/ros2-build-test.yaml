@@ -1,5 +1,9 @@
 name: "ROS2 CI/CD"
 
+# Simulation test on the GPU runner, which the shared pipeline (pipeline.yml)
+# does not cover. The workflow always builds and tests the packages first.
+# scripts/gate.sh reads the list `packages`.
+
 on:
   workflow_dispatch:
   pull_request:
@@ -24,7 +28,8 @@ jobs:
       skip-keys: micro_ros_agent
       pytest-args: '["-m", "not integration"]'
       container-env: '{"ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST"}'
-      pre-commit: true
+      pre-commit: false
+      lint: false
       lint-ruff: false
       integration: true
       integration-runner: sonu-github-arc-gpu
