@@ -544,13 +544,22 @@ Les gestes répétitifs ont un skill de projet dans `.claude/skills/` :
 - Commits Conventional Commits en anglais (`type(scope): subject`), branches
   `type/short-description`.
 - `pre-commit run --all-files` avant de pousser.
-- CI (`.github/workflows/ros2-build-test.yaml`, workflow partagé
-  `catie-aq/ros_workflows` `ros2-ci.yml@v2.0.0`) : pre-commit, compilation et
-  tests unitaires sur Jazzy, puis le test d'intégration `minipock_bringup`
-  (`-m integration`, valeur par défaut du workflow) sur le runner GPU
-  `sonu-github-arc-gpu`. Rolling tourne chaque semaine dans
-  `ros2-rolling.yaml` (alerte précoce, ne bloque aucune PR). Le sous-module privé `minipock_msgs` passe par le secret `PAT`. Passer à une
-  nouvelle version du workflow : changer `@vX.Y.Z` et `toolkit-ref` ensemble.
+- CI, deux workflows par PR :
+  - `.github/workflows/pipeline.yml` (`pipeline-ros-ci@v1` de
+    `catie-aq/workflows`) : pre-commit, lint des paquets, compilation et tests
+    unitaires sur Jazzy. Il n'extrait pas les sous-modules : `minipock_msgs`
+    (privé) vient de `deps.repos`, avec le secret `CI_ROS_RO`.
+  - `.github/workflows/ros2-build-test.yaml` (`ros2-ci.yml@v2.0.0` de
+    `catie-aq/ros_workflows`) : compilation, tests unitaires, puis le test
+    d'intégration `minipock_bringup` (`-m integration`, valeur par défaut du
+    workflow) sur le runner GPU `sonu-github-arc-gpu`. Le sous-module passe par
+    le secret `PAT`. Pour changer de version, modifier `@vX.Y.Z` et
+    `toolkit-ref` ensemble.
+- Mise à jour de `minipock_msgs` : changer le sous-module et la révision de
+  `deps.repos` dans le même commit. Le hook `same-msgs-revision` échoue si
+  elles diffèrent.
+- Rolling tourne chaque semaine dans `ros2-rolling.yaml` (alerte précoce, ne
+  bloque aucune PR).
 - Livraison : branche, PR vers `main`, merge en rebase (seule méthode permise
   par le ruleset, historique linéaire) dès que la CI est verte, sans relecture
   obligatoire. Les dépôts firmware (`minipock_zephyr-demo`,
